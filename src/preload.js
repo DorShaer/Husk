@@ -337,6 +337,7 @@ contextBridge.exposeInMainWorld('husk', {
     // How long work may go without writing before it no longer reads as working.
     activeMs: AGENT_ACTIVE_MS,
     detect: () => ipcRenderer.invoke('agents:detect'),
+    checkCommand: (command) => ipcRenderer.invoke('agents:checkCommand', { command }),
     install: (id) => ipcRenderer.invoke('agents:install', { id }),
     authCommand: (command, verb) => ipcRenderer.invoke('agents:authCommand', { command, verb }),
     onInstallProgress: (cb) => ipcRenderer.on('agents:install:progress', (_e, p) => cb(p)),

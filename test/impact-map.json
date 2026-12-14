@@ -234,7 +234,9 @@
         "pref",
         "page:prefs"
       ],
-      "paths": []
+      "paths": [
+        "src/lib/agent-command.js"
+      ]
     },
     "prompts": {
       "specs": [

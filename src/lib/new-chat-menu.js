@@ -23,9 +23,20 @@ function splitConnected(list, connected) {
   return { main: list.filter((a) => on.has(a.command)), more: list.filter((a) => !on.has(a.command)) };
 }
 
+// A custom default command (claude-bright, claude --model opus) is not one Husk
+// detects, so it joins the main list unless a detected CLI already runs it.
+function withCustomCommand(list, custom) {
+  const command = String(custom || '').trim();
+  if (!command || list.some((a) => a.command === command)) return list;
+  return [{ command, label: command }].concat(list);
+}
+
 // connected: the commands the user connected, or null for every detected CLI.
-function newChatEntries({ agents, lastUsed, folder, connected = null } = {}) {
-  const { main, more } = splitConnected(detectedAgents(agents, lastUsed), connected);
+// custom: the configured default command, listed even when it is not detected.
+function newChatEntries({ agents, lastUsed, folder, connected = null, custom = '' } = {}) {
+  const split = splitConnected(detectedAgents(agents, lastUsed), connected);
+  const main = withCustomCommand(split.main, custom).filter((a, i, all) => all.findIndex((b) => b.command === a.command) === i);
+  const more = split.more.filter((a) => !main.some((b) => b.command === a.command));
   const sub = String(folder || '');
   const chats = main.length
     ? main.map((a) => ({ kind: 'chat', command: a.command, label: `New chat with ${a.label}`, sub }))
@@ -38,5 +49,5 @@ function newChatEntries({ agents, lastUsed, folder, connected = null } = {}) {
 (function publish(exports) {
   if (typeof module !== 'undefined' && module.exports) module.exports = exports;
   if (typeof window !== 'undefined') window.HuskNewChatMenu = exports;
-})({ detectedAgents, splitConnected, newChatEntries });
+})({ detectedAgents, splitConnected, withCustomCommand, newChatEntries });
 })();
