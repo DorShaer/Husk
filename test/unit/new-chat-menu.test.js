@@ -49,3 +49,20 @@ test('connected CLIs none of which are installed fall back to the plain new chat
   const entries = newChatEntries({ agents, connected: ['copilot'] });
   assert.deepStrictEqual(entries.map((e) => e.label), ['New chat', 'Terminal', 'New chat with Claude Code', 'New chat with Gemini CLI', 'New chat with Aider']);
 });
+
+test('a custom default command (claude-bright) is offered beside the detected CLIs', () => {
+  const entries = newChatEntries({ agents, custom: 'claude-bright', folder: '/w' });
+  assert.deepStrictEqual(entries.map((e) => e.command), ['claude-bright', 'claude', 'gemini', 'aider', '']);
+  assert.equal(entries[0].label, 'New chat with claude-bright');
+});
+
+test('a custom command stays in the main list when only some CLIs are connected', () => {
+  const entries = newChatEntries({ agents, connected: ['aider'], custom: 'claude-bright' });
+  assert.deepStrictEqual(entries.map((e) => [e.command, e.group || 'main']), [['claude-bright', 'main'], ['aider', 'main'], ['', 'main'], ['claude', 'more'], ['gemini', 'more']]);
+});
+
+test('a custom command that matches a detected CLI is not listed twice', () => {
+  const entries = newChatEntries({ agents, custom: 'claude' });
+  assert.deepStrictEqual(entries.map((e) => e.command), ['claude', 'gemini', 'aider', '']);
+  assert.deepStrictEqual(newChatEntries({ agents: [], custom: '' }).map((e) => e.label), ['New chat', 'Terminal']);
+});

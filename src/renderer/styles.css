@@ -18567,3 +18567,11 @@ body[data-background="on"] .chat-sessions {
 .cc-setup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; padding: 6px 0; }
 .cc-empty .cc-setup-actions { justify-content: center; }
 .cc-setup-actions button:disabled { opacity: .6; cursor: wait; }
+
+/* Default chat CLI: the custom command field, its Use button and what the check found. */
+.pref-cli-group > input[type="text"][hidden], .pref-cli-group > button[hidden], .pref-cli-status[hidden] { display: none; }
+.pref-cli-group > button { flex: 0 0 auto; }
+.pref-cli-status { flex: 1 1 100%; font-size: 12px; line-height: 1.5; color: var(--text-3); overflow-wrap: anywhere; }
+.pref-cli-status[data-tone="ok"] { color: var(--emerald, var(--text-2)); }
+.pref-cli-status[data-tone="warn"] { color: var(--amber); }
+.pref-cli-status[data-tone="error"] { color: var(--rose); }

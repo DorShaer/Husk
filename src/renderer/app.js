@@ -2149,9 +2149,19 @@ function noteAgentUsed(command) {
   if (!base) return;
   try { localStorage.setItem(AGENT_USED_KEY, JSON.stringify({ ...agentLastUsed(), [base]: Date.now() })); } catch (_) {}
 }
-// The CLIs found on this machine, the one used last first.
+// The CLIs found on this machine, the one used last first, plus a custom
+// default command (claude-bright) that detection cannot know about.
+// A known CLI's own name (claude, codex) is not custom: it is listed only when
+// it is installed, so a default left at claude adds nothing on a machine
+// without it.
+function customAgentCommand() {
+  const command = String((cfg && cfg.agentCommand) || '').trim();
+  if (!command || !agentsCache.length || agentsCache.some((a) => a && a.command === command)) return '';
+  return command;
+}
 function detectedAgents() {
-  return window.HuskNewChatMenu.detectedAgents(agentsCache, agentLastUsed());
+  return window.HuskNewChatMenu.withCustomCommand(
+    window.HuskNewChatMenu.detectedAgents(agentsCache, agentLastUsed()), customAgentCommand());
 }
 
 function endpointChatAvailable() {
@@ -2162,7 +2172,7 @@ function endpointChatAvailable() {
 // Every menu that starts a chat is painted here.
 function paintNewChatMenu(menu, done) {
   const entries = window.HuskNewChatMenu.newChatEntries({
-    agents: agentsCache, lastUsed: agentLastUsed(), folder: shortPath(homeRelativePath(chatWorkDir(null))), connected: connectedClis(),
+    agents: agentsCache, lastUsed: agentLastUsed(), folder: shortPath(homeRelativePath(chatWorkDir(null))), connected: connectedClis(), custom: customAgentCommand(),
   });
   if (endpointChatAvailable()) {
     if (entries[0]?.kind === 'chat' && !entries[0].command) entries.shift();
@@ -15179,6 +15189,11 @@ function syncConnectionFields() {
   if (row) row.hidden = $('#pref-agent-vendor').value !== 'openai';
 }
 $('#pref-agent-vendor').addEventListener('change', syncConnectionFields);
+const PREF_CLI_CUSTOM = '__custom';
+// The default CLI is a choice from what Husk found, with an escape hatch for a
+// command it cannot detect: a second account under its own name
+// (claude-bright), a full path, or flags. Main checks the command again before
+// it is stored, and the command is always spawned as argv, never by a shell.
 async function paintDefaultChatCli() {
   const select = $('#pref-default-cli');
   let agents = [];
@@ -15189,16 +15204,69 @@ async function paintDefaultChatCli() {
   for (const agent of agents) {
     const option = document.createElement('option');
     option.value = agent.command;
-    option.textContent = agent.label || agent.command;
+    option.textContent = agent.label && agent.label !== agent.command ? `${agent.label} (${agent.command})` : agent.command;
     select.appendChild(option);
   }
+  const custom = document.createElement('option');
+  custom.value = PREF_CLI_CUSTOM;
+  custom.textContent = 'Custom command\u2026';
+  select.appendChild(custom);
   select.value = current;
+}
+function customCliStatus(text, tone) {
+  const el = $('#pref-custom-cli-status');
+  el.textContent = text || '';
+  el.dataset.tone = tone || '';
+  el.hidden = !text;
+}
+function showCustomCli(show) {
+  const input = $('#pref-custom-cli');
+  input.hidden = !show;
+  $('#pref-custom-cli-save').hidden = !show;
+  if (!show) { customCliStatus(''); return; }
+  const current = cfg.agentCommand || '';
+  input.value = agentsCache.some((a) => a && a.command === current) ? '' : current;
+  input.focus();
+  input.select();
+}
+async function saveCustomCli() {
+  const input = $('#pref-custom-cli');
+  const button = $('#pref-custom-cli-save');
+  button.disabled = true;
+  customCliStatus('Checking\u2026', '');
+  try {
+    const r = await window.husk.agents.checkCommand(input.value);
+    if (!r || !r.ok) { customCliStatus((r && r.error) || 'Husk could not check that command.', 'error'); return; }
+    if (!r.path) {
+      customCliStatus(`Husk can't find ${r.program}. Shell aliases don't work here: use a program on your PATH, or its full path.`, 'warn');
+      return;
+    }
+    cfg = await window.husk.config.set({ agentCommand: r.command });
+    if (cfg.agentCommand !== r.command) { customCliStatus('That command was not saved.', 'error'); return; }
+    await paintDefaultChatCli();
+    $('#pref-custom-cli').hidden = true;
+    button.hidden = true;
+    customCliStatus(`Found at ${r.path}. New chats start with ${r.command}.`, 'ok');
+    prefsSaved();
+  } catch (err) {
+    customCliStatus(err.message || 'Husk could not check that command.', 'error');
+  } finally {
+    button.disabled = false;
+  }
 }
 $('#pref-default-cli').addEventListener('change', async (e) => {
   const command = e.target.value;
+  if (command === PREF_CLI_CUSTOM) { showCustomCli(true); return; }
+  showCustomCli(false);
   if (!command) return;
   cfg = await window.husk.config.set({ agentCommand: command });
   prefsSaved();
+});
+$('#pref-custom-cli-save').addEventListener('click', (e) => { e.preventDefault(); saveCustomCli(); });
+$('#pref-custom-cli').addEventListener('input', () => customCliStatus(''));
+$('#pref-custom-cli').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); saveCustomCli(); }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); showCustomCli(false); $('#pref-default-cli').value = cfg.agentCommand || 'claude'; }
 });
 function bindPrefs() {
   // Boot binds the page once config has loaded.

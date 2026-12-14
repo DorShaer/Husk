@@ -2436,6 +2436,7 @@ const { classifyTier } = require('./lib/model-routing');
 const { resolveTaskRoute, availableRoutes, seedTaskRouting, resolveCollabRoutes, resolveWorkflowRoutes } = require('./lib/task-routing');
 const { resolveChatConnection, applyCliEndpoint } = require('./lib/chat-connection');
 const { agentBaseName } = require('./lib/agent-oneshot');
+const { validateAgentCommand } = require('./lib/agent-command');
 const {
   modelFlagFor,
   parseModelCatalog,
@@ -5195,6 +5196,13 @@ ipcMain.handle('config:set', (_e, partial) => {
   for (const key of Object.keys(partial || {})) {
     if (!CONFIG_KEYS_MAIN_OWNS.has(key)) incoming[key] = partial[key];
   }
+  // The agent command is spawned on every new chat, so only a command that
+  // passes the same check the Preferences field shows is stored.
+  if (Object.prototype.hasOwnProperty.call(incoming, 'agentCommand')) {
+    const checked = validateAgentCommand(incoming.agentCommand);
+    if (checked.ok) incoming.agentCommand = checked.command;
+    else delete incoming.agentCommand;
+  }
   config = seedTaskRouting({ ...config, ...incoming }, installedTaskVendors());
   saveConfig(config);
   if (Object.prototype.hasOwnProperty.call(incoming, 'theme')) syncNativeTheme();
@@ -5309,6 +5317,25 @@ ipcMain.handle('agents:authCommand', (_e, { command, verb } = {}) => {
   const def = KNOWN_AGENTS.find((a) => a.command === family);
   const args = def && def[verb === 'logout' ? 'logout' : 'login'];
   return { program, command: args ? `${program} ${args.join(' ')}` : program, own: !!args };
+});
+
+// Checks a custom agent command before Preferences saves it: is it well
+// formed, and can Husk find the program. Nothing is run.
+ipcMain.handle('agents:checkCommand', async (_e, { command } = {}) => {
+  const checked = validateAgentCommand(command);
+  if (!checked.ok) return checked;
+  await loginShellPathReady;
+  const { program } = checked;
+  let found = null;
+  if (path.isAbsolute(program)) {
+    try {
+      const st = fs.statSync(program);
+      if (st.isFile() && (process.platform === 'win32' || (st.mode & 0o111))) found = program;
+    } catch (_) {}
+  } else if (!program.includes('/') && !program.includes('\\')) {
+    found = resolveOnPath(program);
+  }
+  return { ...checked, path: found };
 });
 
 ipcMain.handle('agents:detect', async () => {

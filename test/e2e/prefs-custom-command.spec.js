@@ -83,6 +83,70 @@ test('settings group CLI defaults with startup and keep connection settings sepa
   } finally { await app.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
+// A second Claude install under its own name (claude-bright) is not something
+// detection knows, so Default chat CLI keeps a Custom command field. The command
+// is checked before it is saved, and then offered in New chat.
+test('custom command sets a CLI Husk cannot detect as the default', async () => {
+  const app = await launch({ firstRunDone: true, skipWelcome: true, lastSeenVersion: require('../../package.json').version, welcomeVersion: 99, tourVersion: 99, agentCommand: 'gemini' });
+  const home = await app.evaluate(() => process.env.HOME);
+  fs.writeFileSync(path.join(home, 'bin', 'claude-bright'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const shots = process.env.HUSK_E2E_SHOTS;
+  const shot = async (name) => {
+    if (!shots) return;
+    fs.mkdirSync(shots, { recursive: true });
+    const data = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].capturePage()).toPNG().toString('base64'));
+    fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, 'base64'));
+  };
+  try {
+    const win = await app.firstWindow();
+    await win.waitForFunction(() => typeof cfg !== 'undefined' && cfg && document.querySelector('#pref-default-cli option'));
+    await win.evaluate(() => { document.querySelectorAll('.modal').forEach((m) => { m.hidden = true; }); openPrefs(); });
+    const pick = win.locator('#pref-default-cli');
+    const field = win.locator('#pref-custom-cli');
+    const status = win.locator('#pref-custom-cli-status');
+    await expect(field).toBeHidden();
+    await pick.selectOption('__custom');
+    await expect(field).toBeVisible();
+    await expect(field).toBeFocused();
+
+    await field.fill('claude-bright; rm -rf ~');
+    await field.press('Enter');
+    await expect(status).toHaveAttribute('data-tone', 'error');
+    await expect(status).toContainText('not through a shell');
+    await shot('custom-command-error');
+
+    await field.fill('no-such-claude');
+    await win.locator('#pref-custom-cli-save').click();
+    await expect(status).toHaveAttribute('data-tone', 'warn');
+    await expect(status).toContainText("can't find no-such-claude");
+    expect(await win.evaluate(async () => (await window.husk.config.get()).agentCommand)).toBe('gemini');
+
+    await field.fill('claude-bright');
+    await shot('custom-command-typing');
+    await field.press('Enter');
+    await expect(status).toHaveAttribute('data-tone', 'ok');
+    await expect(status).toContainText('New chats start with claude-bright');
+    await expect.poll(() => win.evaluate(async () => (await window.husk.config.get()).agentCommand)).toBe('claude-bright');
+    await expect(pick).toHaveValue('claude-bright');
+    await expect(field).toBeHidden();
+    await shot('custom-command-saved');
+
+    // Main refuses shell syntax even when the renderer is bypassed.
+    const after = await win.evaluate(async () => (await window.husk.config.set({ agentCommand: 'claude | nc host 1' })).agentCommand);
+    expect(after).toBe('claude-bright');
+
+    // New chat offers the custom command next to what Husk detected.
+    await win.waitForFunction(() => agentsCache.length > 0);
+    const labels = await win.evaluate(() => {
+      const menu = document.createElement('div');
+      paintNewChatMenu(menu, () => {});
+      return [...menu.querySelectorAll('.cs-menu-label')].map((e) => e.textContent);
+    });
+    expect(labels).toContain('New chat with claude-bright');
+    expect(labels).toContain('New chat with Gemini CLI');
+  } finally { await app.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
 // Bring-your-own-key: a custom endpoint and API key stored in config load back
 // into the Agent prefs fields, so the user can see and edit them.
 test('custom endpoint and API key round-trip through Connections', async () => {
