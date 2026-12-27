@@ -1701,6 +1701,13 @@ body[data-rail="collapsed"] .rail-nav { gap: 4px; align-items: center; }
    pinned group. */
 body[data-rail="collapsed"] .rail-scroll .rail-nav { gap: 2px; }
 body[data-rail="collapsed"] .rail .rail-scroll .rail-item { height: 32px !important; }
+/* A short window packs the icons closer so none overlap the pinned group. */
+@media (max-height: 800px) {
+  body[data-rail="collapsed"] .rail .rail-scroll .rail-item { height: 28px !important; }
+}
+@media (max-height: 680px) {
+  body[data-rail="collapsed"] .rail .rail-scroll .rail-item { height: 23px !important; }
+}
 /* The icon-only rail has no room for a bar, so the tint and the accent icon are
    what mark where you are. */
 body[data-rail="collapsed"] .rail-item.active {
@@ -4190,7 +4197,7 @@ textarea.aut-goal-input:focus { outline: none; border-color: var(--accent); }
   flex-wrap: nowrap;
 }
 .page-chat .page-head-left { padding-bottom: 7px; }
-.page-chat .page-head-right { padding-bottom: 5px; flex-wrap: nowrap; }
+.page-chat .page-head-right { margin-left: auto; padding-bottom: 5px; flex-wrap: nowrap; }
 /* Below this the head buttons keep their glyph and drop their label, so the tab
    strip keeps the room it needs. */
 @media (max-width: 1180px) {
@@ -4461,7 +4468,7 @@ body[data-page="chat"] #chats-panel { display: flex; }
    rather than a pill floating over the thread. Revealed by .multi once tabs exist. */
 .tab-strip {
   display: none;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   align-items: stretch;
   gap: 2px;
@@ -4473,6 +4480,7 @@ body[data-page="chat"] #chats-panel { display: flex; }
 .tab-strip.multi { display: flex; }
 .chat-tab {
   display: inline-flex; align-items: center; gap: var(--space-1);
+  flex: 0 0 auto;
   max-width: 220px;
   height: 30px;
   padding: 0 var(--space-2);
@@ -4509,6 +4517,7 @@ body[data-page="chat"] #chats-panel { display: flex; }
   cursor: pointer;
   transition: color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
 }
+.tab-strip + .chat-tab-new { margin-left: calc(var(--space-1) - var(--space-4)); }
 .chat-tab-new svg { width: var(--icon-sm); height: var(--icon-sm); display: block; }
 .chat-tab-new:hover { color: var(--text); background: var(--surface); }
 .chat-tab-label { overflow: hidden; text-overflow: ellipsis; }
@@ -4560,7 +4569,7 @@ body[data-page="chat"] #chats-panel { display: flex; }
   width: 18px; height: 18px;
   border-radius: 50%;
   color: var(--text-3);
-  /* Revealed on hover only, to keep the pill calm. */
+  /* Revealed on hover and on the open chat, to keep the other pills calm. */
   opacity: 0;
   transition: opacity var(--motion-fast) var(--ease-out),
               background var(--motion-fast) var(--ease-out),
@@ -4568,8 +4577,7 @@ body[data-page="chat"] #chats-panel { display: flex; }
 }
 .chat-tab-edit svg { width: var(--icon-xs); height: var(--icon-xs); display: block; }
 .chat-tab-close svg { width: var(--icon-xs); height: var(--icon-xs); display: block; }
-.chat-tab:hover .chat-tab-edit,
-.chat-tab:hover .chat-tab-close { opacity: 1; }
+:is(.chat-tab:hover, .chat-tab.active) :is(.chat-tab-edit, .chat-tab-close) { opacity: 1; }
 .chat-tab-edit:hover { background: var(--bg-3); color: var(--text); }
 .chat-tab-close:hover { background: var(--bg-3); color: var(--text); }
 /* The thread itself, unframed: it hangs from the head rule and runs to the edges of
@@ -5394,14 +5402,14 @@ body[data-sessions-col="on"] .chat-sessions { display: flex; }
 .cs-search {
   display: flex; align-items: center; gap: 8px;
   margin: 0 10px 10px;
-  height: 38px; padding: 0 12px;
+  flex: none; height: 44px; padding: 0 14px;
   border: 1px solid var(--line-2);
   border-radius: var(--radius-md);
   background: var(--bg-1);
   color: var(--text-2);
 }
-.cs-search:focus-within { border-color: var(--line-3); }
-.cs-search svg { width: 14px; height: 14px; flex: 0 0 auto; }
+.cs-search:focus-within { border-color: var(--accent); }
+.cs-search svg { width: 16px; height: 16px; flex: 0 0 auto; }
 body .chat-sessions .cs-search input,
 body .chat-sessions .cs-search input:focus {
   flex: 1 1 auto; min-width: 0;
@@ -5411,7 +5419,7 @@ body .chat-sessions .cs-search input:focus {
   background: transparent !important;
   box-shadow: none !important;
   color: var(--text);
-  font-family: inherit; font-size: var(--fs-body);
+  font-family: inherit; font-size: var(--fs-body-lg);
 }
 .cs-search input::placeholder { color: var(--text-3); }
 .cs-list {
@@ -7895,10 +7903,12 @@ body[data-mode="light"] .sx {
 
 .sx-search {
   display: flex; align-items: center; gap: var(--space-2);
-  height: 40px; padding: 0 var(--sx-pad-x);
-  border-bottom: 1px solid var(--line);
+  height: 46px; margin: var(--space-3) var(--sx-pad-x) var(--space-1); padding: 0 14px;
+  border: 1px solid var(--line-2); border-radius: var(--radius-md);
+  background: var(--bg-1);
 }
-.sx-search-icon { width: 15px; height: 15px; flex: none; color: var(--text-3); }
+.sx-search:focus-within { border-color: var(--accent); }
+.sx-search-icon { width: 17px; height: 17px; flex: none; color: var(--text-3); }
 /* The field is a bare text edge inside the band, so it takes none of the dark
    family's well, ring or border at any interaction state. */
 .sx-search input[type="search"],
@@ -7911,7 +7921,7 @@ body[data-mode="light"] .sx {
   box-shadow: none !important;
   border-radius: 0;
   padding: 0; height: auto;
-  color: var(--text); font-family: var(--font-body); font-size: var(--fs-small);
+  color: var(--text); font-family: var(--font-body); font-size: var(--fs-body-lg);
   outline: 0;
 }
 .sx-search input[type="search"]::-webkit-search-cancel-button { display: none; }

@@ -2499,6 +2499,14 @@ function typewriterTo(el, full, msPerChar = 30) {
   }, msPerChar);
 }
 
+// A plain wheel over the strip moves it sideways.
+document.getElementById('tab-strip')?.addEventListener('wheel', (e) => {
+  const strip = e.currentTarget;
+  if (strip.scrollWidth <= strip.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  e.preventDefault();
+  strip.scrollLeft += e.deltaY;
+}, { passive: false });
+
 // Swap a tab's label for an inline input so the user can rename the chat.
 // Commit on Enter or blur; cancel on Escape. A custom name is persisted by
 // agent session id (once the tab is linked) so it survives restarts.
@@ -2614,6 +2622,8 @@ function renderTabStrip() {
     btn.appendChild(x);
     strip.appendChild(btn);
   }
+  // Beside the strip rather than in it, so it stays put while the tabs scroll.
+  strip.parentNode.querySelector('.chat-tab-new')?.remove();
   const add = document.createElement('button');
   add.type = 'button';
   add.className = 'chat-tab-new';
@@ -2622,7 +2632,7 @@ function renderTabStrip() {
   // eslint-disable-next-line no-unsanitized/property -- static SVG markup
   add.innerHTML = TAB_NEW_SVG;
   add.addEventListener('click', openNewTabMenu);
-  strip.appendChild(add);
+  strip.after(add);
   strip.classList.toggle('multi', tabs.length >= 1);
   strip.classList.toggle('is-picking', splitPicking);
   const splitBtn = $('#btn-split');
