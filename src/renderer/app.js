@@ -18466,6 +18466,7 @@ const agentMap = {
   timer: null, ticker: null, loading: false, inflight: false,
   sig: '', view: [], supported: true, error: '',
   feed: { sessionId: '', entries: [], model: '', busy: false },
+  activity: false,
   // Graph view: the camera, the ids already drawn (so only genuinely new agents
   // animate in), and the live element maps a repaint reconciles against.
   chats: [],
@@ -19762,6 +19763,7 @@ function amPaintFeed() {
   const feed = $('#am-d-feed');
   if (!feed) return;
   const f = agentMap.feed;
+  if (agentMap.activity) { amPaintRun(f); return; }
   if (!f.entries.length) {
     // eslint-disable-next-line no-unsanitized/property -- Static markup.
     feed.innerHTML = `<li class="am-d-feed-empty" role="presentation">${f.busy ? 'Reading the transcript\u2026' : 'No activity recorded yet.'}</li>`;
@@ -19789,31 +19791,461 @@ function amPaintFeed() {
   }
 }
 
+// ─── Run page ────────────────────────────────────────────────────────────────
+// One agent's run painted from its activity feed: the steps over time, each
+// step naming what it touched, and the totals beside them.
+
+const AM_RUN_ICON = {
+  read: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5',
+  find: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  execute: 'M5 7l5 5-5 5M12 17h7',
+  fetch: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
+  think: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M18 6l-2.5 2.5M8.5 15.5L6 18',
+  other: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5',
+  chevron: 'M9 6l6 6-6 6',
+};
+const AM_RUN_TOOLS_MAX = 6;
+const AM_RUN_FILES_MAX = 8;
+
+function amRunSvg(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  const attrs = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.75', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' };
+  for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, v);
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', AM_RUN_ICON[name] || AM_RUN_ICON.other);
+  svg.append(path);
+  return svg;
+}
+
+function amRunInput(e) {
+  if (typeof e.text !== 'string' || e.text[0] !== '{') return null;
+  try {
+    const v = JSON.parse(e.text);
+    return v && typeof v === 'object' ? v : null;
+  } catch (_) { return null; }
+}
+
+// A path inside the agent's folder reads from that folder.
+function amRunRel(p, cwd) {
+  const s = String(p || '');
+  const base = String(cwd || '').replace(/[\\/]+$/, '');
+  return base && s.length > base.length + 1 && s.startsWith(base) && /[\\/]/.test(s[base.length]) ? s.slice(base.length + 1) : s;
+}
+
+function amRunDur(ms) {
+  if (!(ms >= 1000)) return '';
+  const s = ms / 1000;
+  if (s < 10) return `${s.toFixed(1)}s`;
+  if (s < 60) return `${Math.round(s)}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(Math.floor(s % 60)).padStart(2, '0')}s`;
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
+}
+
+// What a step ran against, the file it touched and how long it took.
+function amRunStep(e, cwd) {
+  const parsed = amRunInput(e);
+  const inp = parsed || {};
+  const str = (v) => (typeof v === 'string' ? v : '');
+  const file = amRunRel(str(inp.file_path) || str(inp.notebook_path), cwd);
+  const dir = amRunRel(str(inp.path), cwd);
+  let target = '';
+  if (str(inp.command)) target = inp.command;
+  else if (str(inp.pattern)) target = dir ? `${inp.pattern}  in ${dir}` : inp.pattern;
+  else target = file || amRunRel(e.detail || (parsed ? '' : String(e.text || '').split('\n')[0]), cwd);
+  const kind = /grep|glob|search|find/i.test(e.tool || '') ? 'find' : (AM_RUN_ICON[e.toolKind] ? e.toolKind : 'other');
+  return {
+    inp, parsed: !!parsed, file, kind,
+    target: target.replace(/\s+/g, ' ').trim(),
+    edited: e.toolKind === 'edit' && e.status !== 'error',
+    ms: e.ts && e.endTs && e.endTs >= e.ts ? e.endTs - e.ts : 0,
+  };
+}
+
+// A namespaced tool reads by its own name; the full one stays in the title.
+function amRunToolName(name) {
+  const full = String(name || 'Tool');
+  return full.split('__').pop() || full;
+}
+
+function amRunDiff(before, after) {
+  const pre = csEl('pre', 'am-run-code am-run-diff');
+  for (const [sign, text] of [['-', before], ['+', after]]) {
+    if (!text) continue;
+    for (const line of String(text).split('\n')) pre.append(csEl('span', sign === '-' ? 'is-del' : 'is-add', `${sign} ${line}\n`));
+  }
+  return pre;
+}
+
+function amRunToolBody(e, step) {
+  const body = csEl('div', 'am-run-tool-body');
+  const { inp } = step;
+  const isStr = (v) => typeof v === 'string';
+  const failed = e.status === 'error';
+  if (isStr(inp.command)) {
+    const pre = csEl('pre', `am-run-code am-run-term${failed ? ' is-error' : ''}`);
+    pre.append(csEl('span', 'am-run-term-cmd', inp.command));
+    if (e.output) pre.append('\n', csEl('span', 'am-run-term-out', e.output));
+    body.append(pre);
+    return body;
+  }
+  const shown = new Set(['file_path', 'notebook_path']);
+  const diffs = (Array.isArray(inp.edits) ? inp.edits : [inp]).filter((d) => d && isStr(d.old_string) && isStr(d.new_string));
+  for (const d of diffs) body.append(amRunDiff(d.old_string, d.new_string));
+  if (diffs.length) ['old_string', 'new_string', 'edits'].forEach((k) => shown.add(k));
+  else if (step.edited && isStr(inp.content)) { body.append(amRunDiff('', inp.content)); shown.add('content'); }
+  const rest = Object.entries(inp).filter(([k]) => !shown.has(k));
+  if (rest.length) {
+    const dl = csEl('dl', 'am-run-args');
+    for (const [k, v] of rest) dl.append(csEl('dt', '', k), csEl('dd', '', isStr(v) ? v : JSON.stringify(v)));
+    body.append(dl);
+  } else if (!step.parsed && e.text && e.text.trim() !== step.target) {
+    body.append(csEl('pre', 'am-run-code', e.text));
+  }
+  if (e.output && (failed || !diffs.length)) {
+    body.append(csEl('div', 'am-run-cap', failed ? 'Error' : 'Output'), csEl('pre', `am-run-code${failed ? ' is-error' : ''}`, e.output));
+  }
+  if (!body.childElementCount) body.append(csEl('p', 'am-run-none', 'Nothing recorded for this step.'));
+  return body;
+}
+
+function amRunToolRow(e, key, step, tail, waitWord) {
+  const details = document.createElement('details');
+  details.className = 'am-run-tool';
+  details.dataset.key = key;
+  const failed = e.status === 'error';
+  if (failed) details.classList.add('is-error');
+  if (tail) details.classList.add(`is-${tail}`);
+  const summary = csEl('summary', 'am-run-tool-row');
+  if (e.ts) summary.title = new Date(e.ts).toLocaleTimeString();
+  const icon = csEl('span', 'am-run-tool-ic');
+  icon.append(amRunSvg(step.kind));
+  const end = csEl('span', 'am-run-tool-end', failed ? 'Failed' : tail === 'running' ? 'Running' : tail === 'waiting' ? waitWord : amRunDur(step.ms));
+  const name = csEl('span', 'am-run-tool-name', amRunToolName(e.tool));
+  name.title = e.tool || '';
+  const target = csEl('span', 'am-run-tool-target', step.target);
+  target.title = step.target;
+  const chevron = csEl('span', 'am-run-tool-chev');
+  chevron.append(amRunSvg('chevron'));
+  summary.append(icon, name, target, end, chevron);
+  details.append(summary);
+  // A step's input and output are built when it is first opened.
+  const fill = () => { if (details.childElementCount === 1) details.append(amRunToolBody(e, step)); };
+  details.addEventListener('toggle', () => { if (details.open) fill(); });
+  details.amFill = fill;
+  return details;
+}
+
+function amRunItem(kind, ts, stamp) {
+  const li = csEl('li', `am-run-item k-${kind}`);
+  const time = csEl('time', 'am-run-time', stamp);
+  if (ts) time.dateTime = new Date(ts).toISOString();
+  const body = csEl('div', 'am-run-body');
+  li.append(time, csEl('span', 'am-run-mark'), body);
+  return { li, body };
+}
+
+function amRunStats(a, st, steps, entries, truncated) {
+  const live = st === 'running' || st === 'blocked' || st === 'idle';
+  // Time worked is each prompt to the last thing done for it, so the wait
+  // between two prompts is not counted.
+  let active = 0;
+  let from = 0;
+  let to = 0;
+  for (const e of entries) {
+    if (e.kind === 'user') { active += Math.max(0, to - from); from = 0; to = 0; }
+    for (const t of [e.ts, e.endTs]) if (t) { from = from || t; to = Math.max(to, t); }
+  }
+  active += Math.max(0, to - from);
+  const files = new Map();
+  const tools = new Map();
+  let errors = 0;
+  for (const { e, step } of steps) {
+    tools.set(e.tool || 'Tool', (tools.get(e.tool || 'Tool') || 0) + 1);
+    if (e.status === 'error') errors += 1;
+    if (step.file) files.set(step.file, files.get(step.file) || step.edited);
+  }
+  const stat = (label, value, cls) => {
+    const wrap = csEl('div', `am-run-stat${cls ? ` ${cls}` : ''}`);
+    const dd = csEl('dd', '', value);
+    wrap.append(csEl('dt', '', label), dd);
+    return [wrap, dd];
+  };
+  const [clock, clockValue] = stat(live ? 'Elapsed' : 'Active', live ? amElShort(a.startedAt) : (amRunDur(active) || '-'));
+  if (live) { clockValue.dataset.amTs = String(a.startedAt || 0); clockValue.dataset.amLive = '1'; }
+  $('#am-run-stats').replaceChildren(clock,
+    stat('Steps', truncated ? `${steps.length}+` : steps.length)[0],
+    stat('Files', files.size)[0],
+    stat('Errors', errors, errors ? 'is-fail' : '')[0]);
+
+  const ranked = [...tools].sort((x, y) => y[1] - x[1]);
+  const peak = ranked.length ? ranked[0][1] : 1;
+  $('#am-run-tools-sec').hidden = !ranked.length;
+  const toolRows = ranked.slice(0, AM_RUN_TOOLS_MAX).map(([name, n]) => {
+    const li = document.createElement('li');
+    li.title = name;
+    const bar = csEl('span', 'am-run-tools-bar');
+    const fill = document.createElement('i');
+    fill.style.width = `${Math.max(6, Math.round((n / peak) * 100))}%`;
+    bar.append(fill);
+    li.append(csEl('span', 'am-run-tools-name', amRunToolName(name)), bar, csEl('span', 'am-run-tools-n', n));
+    return li;
+  });
+  if (ranked.length > AM_RUN_TOOLS_MAX) toolRows.push(csEl('li', 'am-run-files-more', `${ranked.length - AM_RUN_TOOLS_MAX} more`));
+  $('#am-run-tools').replaceChildren(...toolRows);
+
+  // Edited files lead: they are what the run changed.
+  const touched = [...files].sort((x, y) => Number(y[1]) - Number(x[1]));
+  $('#am-run-files-sec').hidden = !touched.length;
+  const rows = touched.slice(0, AM_RUN_FILES_MAX).map(([file, edited]) => {
+    const li = csEl('li', edited ? 'is-edited' : '');
+    li.title = edited ? `${file} (edited)` : file;
+    const cut = Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1;
+    li.append(csEl('span', 'am-run-file-mark'), csEl('span', 'am-run-file-dir', file.slice(0, cut)), csEl('span', 'am-run-file-name', file.slice(cut)));
+    return li;
+  });
+  if (touched.length > AM_RUN_FILES_MAX) rows.push(csEl('li', 'am-run-files-more', `${touched.length - AM_RUN_FILES_MAX} more`));
+  $('#am-run-files').replaceChildren(...rows);
+}
+
+// Every step as a bar on the run's own clock: where it started, how long it held.
+function amRunStrip(steps, entries, live) {
+  const strip = $('#am-run-strip');
+  const times = entries.flatMap((e) => [e.ts, e.endTs]).filter(Boolean);
+  const t0 = times.length ? Math.min(...times) : 0;
+  const t1 = live ? Date.now() : (times.length ? Math.max(...times) : 0);
+  const timed = steps.filter(({ e }) => e.ts);
+  strip.hidden = !timed.length || !(t1 > t0);
+  if (strip.hidden) return;
+  const span = t1 - t0;
+  $('#am-run-track').replaceChildren(...timed.map(({ e, step, key, tail }) => {
+    const bar = csEl('button', `am-run-tick${e.status === 'error' ? ' is-error' : ''}${tail ? ` is-${tail}` : ''}`);
+    bar.type = 'button';
+    bar.tabIndex = -1;
+    bar.dataset.key = key;
+    const end = e.endTs || (tail ? t1 : e.ts);
+    bar.style.left = `${((e.ts - t0) / span) * 100}%`;
+    bar.style.width = `${(Math.max(0, end - e.ts) / span) * 100}%`;
+    bar.title = `${amRunToolName(e.tool)}${step.target ? `: ${step.target.slice(0, 120)}` : ''}`;
+    bar.setAttribute('aria-label', bar.title);
+    return bar;
+  }));
+  $('#am-run-t0').textContent = amWhen(t0);
+  $('#am-run-t1').textContent = live ? 'now' : amWhen(t1);
+}
+
+function amRunReveal(key) {
+  const row = Array.from($$('#am-run-log details')).find((el) => el.dataset.key === key);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  row.classList.remove('is-flash');
+  void row.offsetWidth;
+  row.classList.add('is-flash');
+  row.querySelector('summary').focus({ preventScroll: true });
+}
+
+function amRunSyncLatest() {
+  const main = $('#am-run-main');
+  $('#am-run-latest').hidden = main.scrollHeight - main.scrollTop - main.clientHeight < 160;
+}
+
+function amPaintRun(f) {
+  const log = $('#am-run-log');
+  const main = $('#am-run-main');
+  const a = agentMap.rows.find((row) => row.id === agentMap.selected);
+  $('#am-run-note').hidden = !f.truncated;
+  if (!a || !f.entries.length) {
+    const text = f.busy ? 'Reading the transcript...' : f.error ? 'Could not read this transcript.' : 'No activity recorded yet.';
+    log.replaceChildren(csEl('li', 'am-run-empty', text));
+    $('#am-run-strip').hidden = true;
+    if (a) amRunStats(a, amStateOf(a), [], [], false);
+    amRunSyncLatest();
+    return;
+  }
+  const st = amStateOf(a);
+  const live = st === 'running' || st === 'blocked' || st === 'idle';
+  const atBottom = main.scrollHeight - main.scrollTop - main.clientHeight < 48;
+  const position = main.scrollTop;
+  const expanded = new Set(Array.from(log.querySelectorAll('details[open]'), (el) => el.dataset.key));
+  const focusedKey = document.activeElement.closest?.('#am-run-log details')?.dataset.key;
+  const waitWord = a.wait && a.wait.kind === 'permission' ? 'Needs approval' : 'Waiting on you';
+  // A call with no result is still in flight until the agent speaks after it.
+  const lastTalk = f.entries.reduce((at, e, i) => (e.kind === 'tool' ? at : i), -1);
+  let shownStamp = '';
+  const stampOf = (ts) => {
+    const stamp = ts ? amWhen(ts) : '';
+    if (!stamp || stamp === shownStamp) return '';
+    shownStamp = stamp;
+    return stamp;
+  };
+
+  const steps = [];
+  const items = [];
+  let group = null;
+  f.entries.forEach((e, index) => {
+    if (e.kind !== 'tool') {
+      group = null;
+      const stamp = stampOf(e.ts);
+      items.push({
+        sig: JSON.stringify([e.kind, e.ts, e.text, stamp]),
+        build: () => {
+          const { li, body } = amRunItem(e.kind, e.ts, stamp);
+          body.append(csEl('div', 'am-run-who', e.kind === 'user' ? 'Prompt' : 'Agent'));
+          const message = csEl('div', 'am-activity-message');
+          if (e.kind === 'user') message.textContent = e.text;
+          // eslint-disable-next-line no-unsanitized/property -- renderMarkdown escapes its source before adding tags.
+          else message.innerHTML = renderMarkdown(e.text);
+          body.append(message);
+          return li;
+        },
+      });
+      return;
+    }
+    const open = index > lastTalk && e.output === undefined && e.status !== 'error';
+    const row = {
+      e, key: e.id || `tool-${index}`, step: amRunStep(e, a.cwd),
+      tail: open && st === 'running' ? 'running' : open && st === 'blocked' ? 'waiting' : '',
+    };
+    steps.push(row);
+    if (!group) {
+      const rows = [];
+      const stamp = stampOf(e.ts);
+      group = rows;
+      items.push({
+        get sig() { return JSON.stringify([stamp, waitWord, rows.map((r) => [r.e, r.tail])]); },
+        build: () => {
+          const { li, body } = amRunItem('tools', e.ts, stamp);
+          const block = csEl('div', 'am-run-block');
+          for (const r of rows) {
+            const el = amRunToolRow(r.e, r.key, r.step, r.tail, waitWord);
+            if (expanded.has(r.key)) { el.amFill(); el.open = true; }
+            block.append(el);
+          }
+          body.append(block);
+          return li;
+        },
+      });
+    }
+    group.push(row);
+  });
+
+  // The run closes on where it stands now.
+  const lastTs = Math.max(0, ...f.entries.flatMap((e) => [e.ts, e.endTs]).filter(Boolean));
+  const stand = { running: 'Working', blocked: 'Waiting on you', idle: 'Idle', failed: 'Failed', ready: 'Done, ready for you' }[st] || 'Finished';
+  const standSub = st === 'blocked' ? amWaitText(a)
+    : !lastTs ? ''
+    : live ? `last step ${agentAgeLabel(lastTs) === 'now' ? 'just now' : `${agentAgeLabel(lastTs)} ago`}`
+    : amWhen(lastTs);
+  items.push({
+    sig: JSON.stringify(['now', st, stand, standSub]),
+    build: () => {
+      const { li, body } = amRunItem(`now is-${st}`, 0, '');
+      body.append(csEl('span', 'am-run-now-label', stand));
+      if (standSub) body.append(csEl('span', 'am-run-now-sub', standSub));
+      return li;
+    },
+  });
+
+  // Only the items that changed are rebuilt, so a selection, an open row and a
+  // scrolled output outside them stay as they are.
+  const olds = Array.from(log.children);
+  items.forEach((item, i) => {
+    const old = olds[i];
+    const sig = item.sig;
+    if (old && old.amSig === sig) return;
+    const li = item.build();
+    li.amSig = sig;
+    if (old) old.replaceWith(li); else log.append(li);
+  });
+  for (const extra of olds.slice(items.length)) extra.remove();
+
+  amRunStats(a, st, steps, f.entries, !!f.truncated);
+  amRunStrip(steps, f.entries, live);
+  if (focusedKey && !log.contains(document.activeElement)) {
+    const focus = Array.from(log.querySelectorAll('details')).find((el) => el.dataset.key === focusedKey);
+    focus?.querySelector('summary')?.focus({ preventScroll: true });
+  }
+  main.scrollTop = atBottom && f.painted ? main.scrollHeight : position;
+  f.painted = true;
+  amRunSyncLatest();
+}
+
+// The page's own heading, read off the same agent the detail pane shows.
+function amPaintRunHead(a, st) {
+  const pill = $('#am-d-state');
+  const state = $('#am-run-state');
+  state.className = pill.className;
+  state.textContent = pill.textContent;
+  $('#am-run-clock').textContent = [amProjectName(a.cwd), a.startedAt ? `started ${amWhen(a.startedAt)}` : ''].filter(Boolean).join(' · ');
+  $('#am-run-name').textContent = a.name || a.id || 'agent';
+  $('#am-run-crumb').textContent = [amProjectName(a.cwd), a.name || a.id || 'agent'].filter(Boolean).join('  /  ');
+  const intent = $('#am-run-intent');
+  intent.textContent = $('#am-d-intent').textContent;
+  intent.hidden = $('#am-d-intent').hidden;
+  const doing = st === 'running' ? String(a.detail || '').trim() : '';
+  $('#am-run-now').hidden = !doing || doing === intent.textContent.trim();
+  $('#am-run-now-text').textContent = doing;
+  $('#am-run-wait').hidden = st !== 'blocked';
+  $('#am-run-wait-v').textContent = st === 'blocked' ? amWaitText(a) : '';
+  const open = $('#am-d-open');
+  const respond = $('#am-run-respond');
+  respond.textContent = open.textContent;
+  respond.disabled = open.disabled;
+  respond.title = open.title;
+}
+
+$('#am-run-respond').addEventListener('click', () => $('#am-d-open').click());
+$('#am-run-track').addEventListener('click', (e) => {
+  const tick = e.target.closest('.am-run-tick');
+  if (tick) amRunReveal(tick.dataset.key);
+});
+$('#am-run-main').addEventListener('scroll', amRunSyncLatest, { passive: true });
+$('#am-run-latest').addEventListener('click', () => {
+  const main = $('#am-run-main');
+  main.scrollTo({ top: main.scrollHeight, behavior: 'smooth' });
+});
+
 async function amFetchFeed(a) {
-  // An agent that runs inside a chat owns no session, so its conversation is
-  // read by the file it writes. Either one identifies the feed on screen.
-  const key = a ? (a.sessionId || a.transcript || '') : '';
-  if (!key) return;
+  const source = a && (a.sessionId || a.transcript);
+  const key = a ? JSON.stringify([a.id, source, agentMap.activity]) : '';
+  if (agentMap.feed.sessionId !== key) {
+    agentMap.feed = { sessionId: key, entries: [], model: '', busy: !!source };
+    const feed = $('#am-d-feed');
+    feed.replaceChildren();
+    delete feed.dataset.last;
+    if (agentMap.activity) $('#am-run-main').scrollTop = 0;
+    amPaintFeed();
+  } else {
+    if (!source || agentMap.feed.busy) return;
+    agentMap.feed.busy = true;
+  }
+  if (!source) return;
   const f = agentMap.feed;
-  if (f.busy) return;
-  f.busy = true;
-  if (f.sessionId !== key) { f.sessionId = key; f.entries = []; f.model = ''; const feed = $('#am-d-feed'); if (feed) feed.dataset.last = ''; amPaintFeed(); }
   let res = null;
   try {
-    res = await window.husk.bgAgents.peek(a.sessionId
-      ? { sessionId: a.sessionId, cwd: a.cwd || '' }
-      : { transcript: a.transcript });
+    const target = a.sessionId ? { sessionId: a.sessionId, cwd: a.cwd || '' } : { transcript: a.transcript };
+    res = await window.husk.bgAgents.peek({ ...target, activity: agentMap.activity });
   } catch (_) { res = null; }
+  if (agentMap.feed !== f || agentMap.selected !== a.id || $('#agent-map').hidden) return;
   f.busy = false;
-  if (!res || res.ok === false || f.sessionId !== key) { amPaintFeed(); return; }
-  f.entries = Array.isArray(res.entries) ? res.entries : [];
-  if (res.model) f.model = res.model;
-  amPaintFeed();
+  const entries = Array.isArray(res?.entries) ? res.entries : [];
+  const error = !res || res.ok === false;
+  const stand = `${amStateOf(a)}|${amWaitText(a)}`;
+  if (error || !agentMap.activity || f.error || !f.painted || f.truncated !== res.truncated || f.stand !== stand
+      || JSON.stringify(entries) !== JSON.stringify(f.entries)) {
+    f.error = error;
+    f.stand = stand;
+    f.truncated = res?.truncated;
+    if (!error) f.entries = entries;
+    amPaintFeed();
+  }
+  if (res?.model) f.model = res.model;
   amPaintFacts(a);
 }
 
 function amPaintFacts(a) {
-  const feedKey = a.sessionId || a.transcript || '';
+  const feedKey = JSON.stringify([a.id, a.sessionId || a.transcript, agentMap.activity]);
   const facts = [
     amProjectName(a.cwd) ? ['project', amProjectName(a.cwd)] : null,
     // The run tells the reader which fan-out this one belongs to, which is what
@@ -19879,9 +20311,11 @@ function amPaintDetail() {
     if (card) card.classList.remove(`is-${st}`);
   }
   if (!a) {
+    amSetActivity(false, { focus: false });
     if (pane) delete pane.dataset.state;
     return;
   }
+  if (agentMap.activity && agentMap.activityId !== a.id) amSetActivity(false);
   const st = amStateOf(a);
   if (pane) {
     pane.dataset.state = st;
@@ -19927,6 +20361,7 @@ function amPaintDetail() {
     open.title = a.attachable ? 'Attach to the live agent' : 'Resume this session in a chat tab';
   }
   open.onclick = () => { if (openable) { closeAgentMap(); openBgAgent(a); } };
+  amPaintRunHead(a, st);
 
   // A live agent is stopped; one that has already ended is removed. Neither is
   // possible for an agent whose life belongs to a chat's turn.
@@ -20025,6 +20460,31 @@ function amLight(id) {
   if (stage) stage.classList.toggle('has-selection', !!agentMap.focused && lit.size > 1);
   return lit;
 }
+
+function amSetActivity(active, { focus = true } = {}) {
+  const card = $('#agent-map .am-card');
+  if (agentMap.activity === active) return;
+  const a = agentMap.rows.find((row) => row.id === agentMap.selected);
+  if (active && !a) return;
+  agentMap.activity = active;
+  agentMap.activityId = active ? a.id : null;
+  card.classList.toggle('is-activity', active);
+  $('#am-activity-back').hidden = !active;
+  $('#am-run').hidden = !active;
+  $('#am-run-crumb').hidden = !active;
+  // The facts and the actions are the same controls in both places.
+  $(active ? '#am-run-facts-slot' : '#agent-map .am-d-scroll').append($('#agent-map .am-d-facts-wrap'));
+  $(active ? '#am-run-actions-slot' : '#am-detail').append($('#agent-map .am-d-actions'));
+  if (a && !$('#agent-map').hidden) amFetchFeed(a);
+  if (focus) {
+    const target = active ? $('#am-run-name') : (
+      $('#am-activity-open').getClientRects().length ? $('#am-activity-open') : (agentMap.mode === 'list' ? $('#am-list') : $('#am-cv-nodes')));
+    target.focus({ preventScroll: true });
+  }
+}
+
+$('#am-activity-open').addEventListener('click', () => amSetActivity(true));
+$('#am-activity-back').addEventListener('click', () => amSetActivity(false));
 
 function amSelect(id, { scroll = false, byUser = false } = {}) {
   if (String(id || '').startsWith('fold:')) { id = amUnfold(id); if (!id) return; }
@@ -20149,6 +20609,8 @@ function closeAgentMap() {
   const el = $('#agent-map');
   if (!el) return;
   el.hidden = true;
+  amSetActivity(false, { focus: false });
+  agentMap.feed = { sessionId: '', entries: [], model: '', busy: false };
   if (agentMap.timer) { clearInterval(agentMap.timer); agentMap.timer = null; }
   if (agentMap.ticker) { clearInterval(agentMap.ticker); agentMap.ticker = null; }
   // The terminal gets the caret back only where it is the thing behind the
@@ -20197,11 +20659,14 @@ $('#am-views') && $('#am-views').addEventListener('click', (e) => {
 // pans. The pan only begins after a few pixels of travel, so a click that
 // wobbles still counts as a click.
 $('#am-canvas-pane') && $('#am-canvas-pane').addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || e.target.closest('.am-cv-hud')) return;
+  if (e.button !== 0 || e.target.closest('.am-cv-hud, .am-node-act')) return;
   const node = e.target.closest('.am-node');
   if (node) {
     const id = node.dataset.amId;
-    if (!node.classList.contains('is-holder') || node.classList.contains('is-fold')) amSelect(id, { byUser: true });
+    if (!node.classList.contains('is-holder') || node.classList.contains('is-fold')) {
+      amSelect(id, { byUser: true });
+      if (!node.classList.contains('is-holder') && !$('#am-detail-pane').getClientRects().length) amSetActivity(true);
+    }
     else if (node.classList.contains('is-message')) {
       // A message opens or folds its finished agents.
       if (agentMap.expanded.has(id)) agentMap.expanded.delete(id); else agentMap.expanded.add(id);
@@ -20249,7 +20714,7 @@ $('#am-canvas-pane') && $('#am-canvas-pane').addEventListener('dblclick', (e) =>
   const node = e.target.closest('.am-node');
   if (!node || node.classList.contains('is-holder')) { amFit(true); return; }
   const a = agentMap.rows.find((x) => x.id === node.dataset.amId);
-  if (a && (a.attachable || a.hasTranscript)) { closeAgentMap(); openBgAgent(a); }
+  if (a) amSetActivity(true);
 });
 
 // The wheel zooms toward the pointer, which is what a graph is expected to do.
@@ -20306,13 +20771,16 @@ $('#am-cv-expand') && $('#am-cv-expand').addEventListener('click', () => {
 
 $('#am-list') && $('#am-list').addEventListener('click', (e) => {
   const li = e.target.closest('.am-row');
-  if (li) amSelect(li.dataset.amId, { byUser: true });
+  if (li) {
+    amSelect(li.dataset.amId, { byUser: true });
+    if (!$('#am-detail-pane').getClientRects().length) amSetActivity(true);
+  }
 });
 $('#am-list') && $('#am-list').addEventListener('dblclick', (e) => {
   const li = e.target.closest('.am-row');
   if (!li) return;
   const a = agentMap.rows.find((x) => x.id === li.dataset.amId);
-  if (a && (a.attachable || a.hasTranscript)) { closeAgentMap(); openBgAgent(a); }
+  if (a) amSetActivity(true);
 });
 
 // One key model for the whole card, in the capture phase so the terminal
@@ -20330,6 +20798,8 @@ document.addEventListener('keydown', (e) => {
   // The terminal's own hidden textarea is the one field it does not yield to,
   // because keeping keys away from the agent underneath is the point.
   const t = e.target;
+  if (agentMap.activity) return;
+  if ((e.key === 'Enter' || e.key === ' ') && t.closest?.('#am-activity-open')) return;
   const tag = t && t.tagName;
   // The chat composer is the agent's input in Chat view, same standing as the
   // xterm helper: the center takes the keys rather than the agent.
@@ -20464,19 +20934,19 @@ function escapeHtml(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&'
 // first and formatting is layered onto the escaped string, so every tag in the
 // result is one this function wrote.
 function renderMarkdown(src) {
-  let s = escapeHtml(String(src ?? ''));
+  let s = escapeHtml(String(src ?? '').replace(/\u0000/g, ''));
   const codeBlocks = [];
   // Fenced code blocks: stash, restore last so inner content is untouched.
   s = s.replace(/```(\w*)\n?([\s\S]*?)```/g, (_m, _lang, code) => {
     codeBlocks.push(`<pre class="md-pre"><code>${code.replace(/\n$/, '')}</code></pre>`);
-    return `__HUSK_MD_CODE_BLOCK_${codeBlocks.length - 1}__`;
+    return `\u0000${codeBlocks.length - 1}\u0000`;
   });
   const lines = s.split('\n');
   const out = [];
   let listType = null;
   const closeList = () => { if (listType) { out.push(`</${listType}>`); listType = null; } };
   for (const line of lines) {
-    if (/^__HUSK_MD_CODE_BLOCK_\d+__$/.test(line.trim())) { closeList(); out.push(line.trim()); continue; }
+    if (/^\u0000\d+\u0000$/.test(line.trim())) { closeList(); out.push(line.trim()); continue; }
     let m;
     if ((m = line.match(/^### (.+)/))) { closeList(); out.push(`<h3 class="md-h3">${inlineMd(m[1])}</h3>`); continue; }
     if ((m = line.match(/^## (.+)/)))  { closeList(); out.push(`<h2 class="md-h2">${inlineMd(m[1])}</h2>`); continue; }
@@ -20495,15 +20965,17 @@ function renderMarkdown(src) {
   }
   closeList();
   let html = out.join('\n');
-  html = html.replace(/__HUSK_MD_CODE_BLOCK_(\d+)__/g, (_m, i) => codeBlocks[Number(i)] || '');
+  html = html.replace(/\u0000(\d+)\u0000/g, (_m, i) => codeBlocks[Number(i)] || '');
   return html;
 }
 function inlineMd(s) {
-  return s
-    .replace(/`([^`]+)`/g, '<code class="md-code">$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  // Emphasis is read outside code spans only, and a path glob is not emphasis.
+  return s.split(/(`[^`]+`)/g).map((part, i) => (i % 2
+    ? `<code class="md-code">${part.slice(1, -1)}</code>`
+    : part
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*\w/])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w/.*])/g, '$1<em>$2</em>')
+      .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>'))).join('');
 }
 
 function escapeAttr(s) { return escapeHtml(s); }
@@ -24006,7 +24478,7 @@ const wfxCloser = (modalId, namespace, fn) => () => {
   if (m) m.hidden = true;
 };
 const MODAL_CLOSERS = {
-  'agent-map': closeAgentMap,
+  'agent-map': () => agentMap.activity ? amSetActivity(false) : closeAgentMap(),
   'agent-modal': closeAgentModal,
   'agents-import-modal': closeAgentsImportModal,
   'repo-agents-modal': closeRepoAgentsModal,

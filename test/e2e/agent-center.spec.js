@@ -140,6 +140,39 @@ async function shoot(win, name) {
   await win.screenshot({ path: path.join(SHOT_DIR, name) });
 }
 
+test('expanded activity pairs tool output with calls and follows live messages', async () => {
+  const env = makeHome();
+  const app = await launch(env);
+  const win = await openCenter(app);
+  await expect(win.locator('#am-d-name')).toHaveText('Review security workflow hardening');
+  const session = '96cb2d85-26b1-4dc7-abb3-467de954ff69';
+  const file = path.join(env.homeDir, '.claude', 'projects', sanitize(env.husk), session + '.jsonl');
+  const append = (type, content) => fs.appendFileSync(file, JSON.stringify({
+    type, timestamp: new Date().toISOString(), message: { content },
+  }) + '\n');
+  append('assistant', [{ type: 'tool_use', id: 'fixture-tool', name: 'Read', input: { file_path: 'REVIEW.md' } }]);
+  append('user', [{ type: 'tool_result', tool_use_id: 'fixture-tool', content: 'First line\nSecond line' }]);
+
+  await win.getByRole('button', { name: 'View activity' }).click();
+  const tool = win.locator('details[data-key="fixture-tool"]');
+  await expect(tool.locator('summary')).toContainText('REVIEW.md');
+  await tool.locator('summary').click();
+  await expect(tool.locator('pre').last()).toHaveText('First line\nSecond line');
+  await expect(win.locator('#am-list-pane')).toBeHidden();
+  await expect(win.locator('#am-run-name')).toHaveText('Review security workflow hardening');
+  await expect(win.locator('#am-run-wait-v')).toContainText('Permission to push');
+  await expect(win.locator('.am-run-tick')).toHaveCount(5);
+  await expect(win.locator('.am-run-rail #am-d-open')).toBeVisible();
+
+  append('assistant', [{ type: 'text', text: 'Review complete.\nThe notes are in REVIEW.md.' }]);
+  await expect(win.locator('.am-activity-message').last()).toContainText('The notes are in REVIEW.md.');
+  await expect(tool).toHaveAttribute('open', '');
+  await win.keyboard.press('Escape');
+  await expect(win.getByRole('button', { name: 'View activity' })).toBeVisible();
+  await expect(win.locator('#am-detail-pane #am-d-open')).toBeVisible();
+  await expect(win.locator('#am-detail-pane #am-d-facts')).toBeVisible();
+});
+
 test('the center lists the fleet grouped by state, detail pane live', async () => {
   const env = makeHome();
   const app = await launch(env);

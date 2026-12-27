@@ -28,7 +28,7 @@ const { stripAnsi } = require('./lib/strip-ansi');
 const { openaiModels } = require('./lib/openai-stream');
 const { turnLineMs, lastLineMatchSteps } = require('./lib/session-activity');
 const { createFileFactsCache } = require('./lib/session-cache');
-const { peekFromEvents, peekFromTranscript, pulseFromTranscript } = require('./lib/session-peek');
+const { activityFromEvents, peekFromEvents, peekFromTranscript, pulseFromTranscript } = require('./lib/session-peek');
 const { resolveInside, isInside, realParentInside, realPathInside } = require('./lib/path-confine');
 const { openCommand: bgOpenCommand, controlArgs: bgControlArgs, controlFailure: bgControlFailure } = require('./lib/bg-agent-open');
 const { isLive: agentIsLive, settle: agentSettle, waitingOn: agentWaitingOn, displayNeeds: agentDisplayNeeds } = require('./lib/agent-state');
@@ -42,7 +42,7 @@ const { deepFirstUserMessage } = require('./lib/session-head');
 const { claudeTranscripts, drain: drainSessions, drainPaced: drainSessionsPaced, realPath: realSessionPath } = require('./lib/session-scan');
 const { createChatSessionRegistry } = require('./lib/chat-session-registry');
 const { transportFor: chatTransportFor, commandSessionId: chatCommandSessionId, untestedVersion } = require('./lib/chat-transport');
-const { transcriptToEvents } = require('./lib/transcript-replay');
+const { claudeTranscriptToEvents, transcriptToEvents } = require('./lib/transcript-replay');
 const { createTranscriptStore, transcriptId, pruneDir, writePrivate } = require('./lib/chat-transcript-store');
 const { buildHandoff } = require('./lib/handoff');
 const { issueUrl } = require('./lib/feedback-url');
@@ -11250,16 +11250,21 @@ ipcMain.handle('bgAgents:list', async (_e, payload = {}) => {
 const BG_PEEK_TAIL_BYTES = 192 * 1024;
 
 // The last stretch of a transcript, starting on a whole line.
-function bgReadTail(transcript) {
+const BG_ACTIVITY_TAIL_BYTES = 2 * 1024 * 1024;
+
+function bgReadTail(transcript, limit = BG_PEEK_TAIL_BYTES) {
   const fd = fs.openSync(transcript, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
   try {
     const size = fs.fstatSync(fd).size;
-    const start = Math.max(0, size - BG_PEEK_TAIL_BYTES);
-    const buf = Buffer.alloc(Math.min(size, BG_PEEK_TAIL_BYTES));
+    const start = Math.max(0, size - limit);
+    const buf = Buffer.alloc(Math.min(size, limit));
     const n = fs.readSync(fd, buf, 0, buf.length, start);
     let text = buf.toString('utf8', 0, n);
     // A mid-file start lands inside a line; drop the partial one.
-    if (start > 0) text = text.slice(text.indexOf('\n') + 1);
+    if (start > 0) {
+      const newline = text.indexOf('\n');
+      text = newline < 0 ? '' : text.slice(newline + 1);
+    }
     return { text, truncated: start > 0 };
   } finally { fs.closeSync(fd); }
 }
@@ -11284,23 +11289,25 @@ function bgPulse(transcript) {
 }
 // The feed from Husk's own record of a chat, else from the CLI's session log
 // where Husk reads one. noPreview means neither exists for this CLI.
-function peekFromChatEvents(agent, sessionId, cwd) {
+function peekFromChatEvents(agent, sessionId, cwd, activity) {
+  const summarize = activity ? activityFromEvents : peekFromEvents;
   const kept = transcriptId(agent, sessionId);
-  if (kept && transcriptStore.has(kept)) return { ok: true, ...peekFromEvents(transcriptStore.read(kept)) };
+  if (kept && transcriptStore.has(kept)) return { ok: true, ...summarize(transcriptStore.read(kept)) };
   if (agent !== 'copilot' && agent !== 'codex') return { ok: true, entries: [], model: '', empty: true, noPreview: agent !== 'claude' };
-  const hist = readSessionHistory({ agent, sessionId, cwd, tailBytes: BG_PEEK_TAIL_BYTES });
+  const hist = readSessionHistory({ agent, sessionId, cwd, tailBytes: activity ? BG_ACTIVITY_TAIL_BYTES : BG_PEEK_TAIL_BYTES });
   if (!hist.ok) return { ok: true, entries: [], model: '', empty: true };
-  return { ok: true, ...peekFromEvents(hist.events) };
+  return { ok: true, ...summarize(hist.events), truncated: hist.truncated };
 }
 
 ipcMain.handle('bgAgents:peek', (_e, payload = {}) => {
+  const activity = payload?.activity === true;
   const sessionId = String((payload && payload.sessionId) || '').trim();
   const agent = agentBaseName(String((payload && payload.agent) || 'claude'));
   const family = (agent === 'claude' || /^claude[-_]/.test(agent)) ? 'claude' : agent;
   const cwd = String((payload && payload.cwd) || '');
   if (family !== 'claude') {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{3,120}$/.test(sessionId)) return { ok: false, error: 'no session' };
-    return peekFromChatEvents(family, sessionId, cwd);
+    return peekFromChatEvents(family, sessionId, cwd, activity);
   }
   // An in-process agent has no session to look up, so it names its file. The
   // path is confined to the projects tree, which is the only place a transcript
@@ -11317,9 +11324,13 @@ ipcMain.handle('bgAgents:peek', (_e, payload = {}) => {
     if (!/^[0-9a-fA-F-]{16,}$/.test(sessionId)) return { ok: false, error: 'no session' };
     transcript = bgConversation(bgFindTranscript(sessionId, cwd), sessionId);
   }
-  if (!transcript) return named ? { ok: true, entries: [], model: '', empty: true } : peekFromChatEvents('claude', sessionId, cwd);
+  if (!transcript) return named ? { ok: true, entries: [], model: '', empty: true } : peekFromChatEvents('claude', sessionId, cwd, activity);
   let tail = null;
-  try { tail = bgReadTail(transcript); } catch (err) { return { ok: false, error: err.message }; }
+  try { tail = bgReadTail(transcript, activity ? BG_ACTIVITY_TAIL_BYTES : BG_PEEK_TAIL_BYTES); } catch (err) { return { ok: false, error: err.message }; }
+  if (activity) {
+    const events = claudeTranscriptToEvents(tail.text, { includeSidechains: !!named, unbounded: true });
+    return { ok: true, ...activityFromEvents(events), truncated: tail.truncated };
+  }
   return { ok: true, ...peekFromTranscript(tail.text) };
 });
 

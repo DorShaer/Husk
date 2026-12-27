@@ -102,14 +102,14 @@ function parseLines(raw) {
 
 // ─── claude ──────────────────────────────────────────────────────────────────
 
-function claudeTranscriptToEvents(raw) {
+function claudeTranscriptToEvents(raw, { includeSidechains = false, unbounded = false } = {}) {
   const events = [];
   let turnOpen = false;
   let model = null;
   const endTurn = () => { if (turnOpen) { events.push({ type: 'turn_end', stopReason: 'end_turn' }); turnOpen = false; } };
   for (const o of parseLines(raw)) {
     if (!o || typeof o !== 'object') continue;
-    if (o.isSidechain || o.isMeta) continue;
+    if ((!includeSidechains && o.isSidechain) || o.isMeta) continue;
     if (o.type !== 'user' && o.type !== 'assistant') continue;
     const msg = o.message || {};
     const content = msg.content;
@@ -141,7 +141,7 @@ function claudeTranscriptToEvents(raw) {
       }
       const results = content.filter((c) => c && c.type === 'tool_result');
       for (const r of results) {
-        events.push({ type: 'tool', id: str(r.tool_use_id), status: r.is_error ? 'error' : 'done', output: blockText(r.content) });
+        events.push(Object.assign({ type: 'tool', id: str(r.tool_use_id), status: r.is_error ? 'error' : 'done', output: blockText(r.content) }, unbounded ? timestampField(o) : {}));
       }
       if (texts.length) {
         endTurn();
@@ -158,11 +158,11 @@ function claudeTranscriptToEvents(raw) {
       if (!b || typeof b !== 'object') continue;
       if (b.type === 'text' && str(b.text).trim()) events.push(Object.assign({ type: 'text_final', text: str(b.text) }, timestampField(o)));
       else if (b.type === 'thinking' && str(b.thinking).trim()) { events.push({ type: 'thought', text: str(b.thinking) }); events.push({ type: 'block_end' }); }
-      else if (b.type === 'tool_use') events.push({ type: 'tool', id: str(b.id), title: str(b.name), kind: kindForTool(b.name), status: 'running', detail: toolDetail(b.name, b.input), input: b.input });
+      else if (b.type === 'tool_use') events.push(Object.assign({ type: 'tool', id: str(b.id), title: str(b.name), kind: kindForTool(b.name), status: 'running', detail: toolDetail(b.name, b.input), input: b.input }, unbounded ? timestampField(o) : {}));
     }
   }
   endTurn();
-  return bound(events);
+  return unbounded ? events : bound(events);
 }
 
 // ─── copilot ─────────────────────────────────────────────────────────────────

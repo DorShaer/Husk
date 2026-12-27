@@ -342,6 +342,11 @@
               <button class="am-chip" data-am-filter="all" role="tab" aria-selected="false">All <span class="am-chip-n" id="am-n-all"></span></button>
             </div>
           </div>
+          <button class="am-run-back" id="am-activity-back" type="button" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+            <span>All agents</span>
+          </button>
+          <span class="am-run-crumb" id="am-run-crumb" hidden></span>
           <div class="am-tools">
             <div class="am-views" id="am-views" role="tablist" aria-label="View">
               <button class="am-view is-active" data-am-view="canvas" role="tab" aria-selected="true" title="Spawn graph">
@@ -412,11 +417,17 @@
                   <span class="am-state" id="am-d-state"></span>
                   <span class="am-d-elapsed" id="am-d-elapsed"></span>
                 </div>
-                <h3 class="am-d-name" id="am-d-name" dir="auto"></h3>
+                <h3 class="am-d-name" id="am-d-name" dir="auto" tabindex="-1"></h3>
                 <p class="am-d-intent" id="am-d-intent"></p>
                 <p class="am-d-wait" id="am-d-wait" hidden></p>
                 <div class="am-d-feed-wrap">
-                  <div class="am-d-feed-label">Activity</div>
+                  <div class="am-d-feed-head">
+                    <div class="am-d-feed-label">Activity</div>
+                    <button class="am-run-open" id="am-activity-open" type="button">
+                      <span>View activity</span>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                    </button>
+                  </div>
                   <ol class="am-d-feed" id="am-d-feed"></ol>
                 </div>
                 <div class="am-d-facts-wrap">
@@ -430,6 +441,55 @@
               </div>
             </div>
           </aside>
+          <!-- One agent's run: who it is and what it wants, the shape of the
+               run, then every step it took. -->
+          <section class="am-run" id="am-run" aria-label="Agent activity" hidden>
+            <div class="am-run-main" id="am-run-main" tabindex="-1">
+              <div class="am-run-col">
+                <header class="am-run-hero">
+                  <div class="am-run-meta">
+                    <span class="am-state" id="am-run-state"></span>
+                    <span class="am-run-clock" id="am-run-clock"></span>
+                  </div>
+                  <h3 class="am-run-name" id="am-run-name" dir="auto" tabindex="-1"></h3>
+                  <p class="am-run-intent" id="am-run-intent" dir="auto"></p>
+                  <p class="am-run-now" id="am-run-now" hidden><span class="am-run-now-dot" aria-hidden="true"></span><span id="am-run-now-text"></span></p>
+                  <div class="am-run-wait" id="am-run-wait" hidden>
+                    <div class="am-run-wait-text">
+                      <span class="am-run-wait-k">Waiting on you</span>
+                      <span class="am-run-wait-v" id="am-run-wait-v" dir="auto"></span>
+                    </div>
+                    <button class="am-run-wait-act" id="am-run-respond" type="button">Respond</button>
+                  </div>
+                </header>
+                <div class="am-run-strip" id="am-run-strip" hidden>
+                  <div class="am-run-track" id="am-run-track" role="group" aria-label="Steps over time"></div>
+                  <div class="am-run-axis"><span id="am-run-t0"></span><span id="am-run-t1"></span></div>
+                </div>
+                <p class="am-run-note" id="am-run-note" hidden>Earlier steps are outside this view.</p>
+                <ol class="am-run-log" id="am-run-log"></ol>
+              </div>
+              <button class="am-run-latest" id="am-run-latest" type="button" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+                <span>Latest</span>
+              </button>
+            </div>
+            <aside class="am-run-rail" aria-label="Run summary">
+              <div class="am-run-rail-scroll">
+                <dl class="am-run-stats" id="am-run-stats"></dl>
+                <div class="am-run-sec" id="am-run-tools-sec" hidden>
+                  <div class="am-run-sec-label">Tools</div>
+                  <ul class="am-run-tools" id="am-run-tools"></ul>
+                </div>
+                <div class="am-run-sec" id="am-run-files-sec" hidden>
+                  <div class="am-run-sec-label">Files</div>
+                  <ul class="am-run-files" id="am-run-files"></ul>
+                </div>
+                <div id="am-run-facts-slot"></div>
+              </div>
+              <div id="am-run-actions-slot"></div>
+            </aside>
+          </section>
         </div>
         <footer class="am-foot">
           <span class="am-foot-note" id="am-foot"></span>
