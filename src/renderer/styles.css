@@ -4870,6 +4870,28 @@ body[data-page="chat"] #chats-panel { display: flex; }
   cursor: pointer;
   transition: color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
 }
+/* What can be done with a call, beside the line it belongs to. */
+.chat-tool-row { display: flex; align-items: flex-start; gap: 6px; }
+.chat-tool-row .chat-tool-head { flex: 0 1 auto; width: auto; min-width: 0; }
+.chat-tool-acts { flex: none; display: inline-flex; align-items: center; min-height: 26px; }
+.chat-tool-stop, .chat-hold-btn {
+  height: 24px; padding: 0 10px;
+  border: 1px solid var(--line-2); border-radius: var(--radius-pill);
+  background: var(--bg-1); color: var(--text-2);
+  font-family: inherit; font-size: var(--fs-label); white-space: nowrap; cursor: pointer;
+}
+.chat-tool-stop:hover { color: var(--rose); border-color: var(--rose); }
+.chat-hold-btn:hover { background: var(--bg-3); color: var(--text); }
+.chat-tool-stop:disabled { opacity: 0.6; cursor: default; }
+.chat-file-open {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0;
+  border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text-3); cursor: pointer;
+}
+.chat-file-open svg { width: 14px; height: 14px; display: block; }
+.chat-file-open:hover { background: var(--bg-3); color: var(--text); }
+:is(.chat-tool-stop, .chat-hold-btn, .chat-file-open, .chat-jump, .find-btn, .am-panel-btn):focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .chat-tool-head:hover { color: var(--text-2); background: var(--bg-1); }
 .chat-tool-head:focus-visible,
 .chat-thought-head:focus-visible,
@@ -16557,7 +16579,19 @@ body[data-mode="light"] .am-list-pane {
 .am-run-crumb[hidden] { display: none; }
 
 .am-run { display: none; }
-.am-card.is-activity :is(.am-id, .am-filters, .am-views, .am-search, .am-canvas-pane, .am-list-pane, .am-detail-pane, .am-foot) { display: none; }
+/* The graph on its own, with the details panel folded away. */
+.am-card .am-body.is-solo { grid-template-columns: minmax(0, 1fr); }
+.am-card .am-body.is-solo .am-detail-pane { display: none; }
+.am-panel-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: var(--am-ctl-h); height: var(--am-ctl-h); flex: 0 0 auto; padding: 0;
+  border: 0; border-radius: var(--am-r-out); background: transparent; color: var(--text-3); cursor: pointer;
+}
+.am-panel-btn svg { width: 16px; height: 16px; }
+.am-panel-btn:hover { color: var(--text); background: var(--am-ctl-on); }
+@media (max-width: 860px) { .am-panel-btn { display: none; } }
+
+.am-card.is-activity :is(.am-id, .am-filters, .am-views, .am-panel-btn, .am-search, .am-canvas-pane, .am-list-pane, .am-detail-pane, .am-foot) { display: none; }
 .am-card.is-activity .am-body { grid-template-columns: minmax(0, 1fr); }
 .am-card.is-activity .am-run {
   --am-run-well: color-mix(in srgb, #000 26%, transparent);

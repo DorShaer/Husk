@@ -20717,6 +20717,28 @@ $('#am-views') && $('#am-views').addEventListener('click', (e) => {
   if (b) amSetView(b.dataset.amView);
 });
 
+// The details panel folds away to give the graph the width. The choice holds
+// across openings, and picking an agent brings the panel back.
+const AM_PANEL_KEY = 'husk.agentPanel';
+function amSetPanel(on, { save = true } = {}) {
+  const btn = $('#am-panel-btn');
+  $('#agent-map .am-body').classList.toggle('is-solo', !on);
+  btn.setAttribute('aria-pressed', String(on));
+  btn.title = on ? 'Hide the details panel' : 'Show the details panel';
+  btn.setAttribute('aria-label', btn.title);
+  if (!save) return;
+  try { localStorage.setItem(AM_PANEL_KEY, on ? 'shown' : 'hidden'); } catch (_) {}
+  amPaint(true);
+  amFit(true);
+}
+function amShowDetail() {
+  if ($('#agent-map .am-body').classList.contains('is-solo')) amSetPanel(true);
+  // A window too narrow for the panel shows the agent on its own page.
+  if (!$('#am-detail-pane').getClientRects().length) amSetActivity(true);
+}
+try { amSetPanel(localStorage.getItem(AM_PANEL_KEY) !== 'hidden', { save: false }); } catch (_) {}
+$('#am-panel-btn').addEventListener('click', (e) => amSetPanel(e.currentTarget.getAttribute('aria-pressed') !== 'true'));
+
 // Canvas pointer model: a press on a node selects it, a press on the ground
 // pans. The pan only begins after a few pixels of travel, so a click that
 // wobbles still counts as a click.
@@ -20727,7 +20749,7 @@ $('#am-canvas-pane') && $('#am-canvas-pane').addEventListener('pointerdown', (e)
     const id = node.dataset.amId;
     if (!node.classList.contains('is-holder') || node.classList.contains('is-fold')) {
       amSelect(id, { byUser: true });
-      if (!node.classList.contains('is-holder') && !$('#am-detail-pane').getClientRects().length) amSetActivity(true);
+      if (!node.classList.contains('is-holder')) amShowDetail();
     }
     else if (node.classList.contains('is-message')) {
       // A message opens or folds its finished agents.
@@ -20835,7 +20857,7 @@ $('#am-list') && $('#am-list').addEventListener('click', (e) => {
   const li = e.target.closest('.am-row');
   if (li) {
     amSelect(li.dataset.amId, { byUser: true });
-    if (!$('#am-detail-pane').getClientRects().length) amSetActivity(true);
+    amShowDetail();
   }
 });
 $('#am-list') && $('#am-list').addEventListener('dblclick', (e) => {

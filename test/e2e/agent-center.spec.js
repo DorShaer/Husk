@@ -238,6 +238,28 @@ test('the center lists the fleet grouped by state, detail pane live', async () =
   await app.close();
 });
 
+test('the details panel folds away, stays folded, and returns with a picked agent', async () => {
+  const env = makeHome();
+  const app = await launch(env);
+  try {
+    const win = await openCenter(app);
+    const pane = win.locator('#am-detail-pane');
+    await expect(pane).toBeVisible();
+    const width = () => win.locator('#am-canvas-pane').evaluate((n) => n.getBoundingClientRect().width);
+    const before = await width();
+    await win.locator('#am-panel-btn').click();
+    await expect(pane).toBeHidden();
+    expect(await width()).toBeGreaterThan(before + 200);
+    await win.locator('#am-close').click();
+    await win.evaluate(() => openAgentMap());
+    await expect(pane).toBeHidden();
+    await shoot(win, 'panel-folded.png');
+    await win.locator('.am-node:not(.is-holder)').first().click();
+    await expect(pane).toBeVisible();
+    await expect(win.locator('#agent-map .am-card')).not.toHaveClass(/is-activity/);
+  } finally { await app.close(); }
+});
+
 test('an empty machine says so instead of showing a void', async () => {
   const env = makeHome({ empty: true });
   const app = await launch(env);
