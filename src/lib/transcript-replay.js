@@ -229,6 +229,71 @@ function copilotEventsToEvents(raw) {
   return bound(events);
 }
 
+// Codex runs its tools from a script (`text(await tools.exec_command({cmd:...}))`)
+// under one call named `exec`. These name the tool the script reaches for and
+// the argument a reader recognises it by.
+const CODEX_TOOLS = {
+  exec_command: { title: 'Shell', kind: 'execute', keys: ['cmd'], field: 'command' },
+  write_stdin: { title: 'Shell', kind: 'execute', keys: ['chars'], empty: 'wait for output' },
+  view_image: { title: 'View image', kind: 'read', keys: ['path'], field: 'path' },
+  web__run: { title: 'Web search', kind: 'fetch', keys: ['q', 'ref_id'] },
+};
+
+// The JS string literal that opens at s[i], unescaped; '' when there is none.
+function jsStringAt(s, i) {
+  const q = s[i];
+  if (q !== '`' && q !== '"' && q !== "'") return '';
+  let out = '';
+  for (let j = i + 1; j < s.length; j++) {
+    const c = s[j];
+    if (c === q) break;
+    if (c !== '\\') { out += c; continue; }
+    const n = str(s[++j]);
+    out += n === 'n' ? '\n' : n === 't' ? '\t' : n;
+  }
+  return out;
+}
+
+function oneLine(v) {
+  const s = str(v).replace(/\s+/g, ' ').trim();
+  return s.length > 160 ? s.slice(0, 157) + '...' : s;
+}
+
+function codexScriptTool(script) {
+  const call = /\btools\.([A-Za-z_]\w*)\s*\(/.exec(script);
+  const spec = call && CODEX_TOOLS[call[1]];
+  if (!call) return { title: 'Script', kind: 'execute', detail: oneLine(script), input: script };
+  if (!spec) return { title: call[1], kind: 'other', detail: oneLine(script.slice(call.index + call[0].length)), input: script };
+  let value = '';
+  for (const key of spec.keys) {
+    const m = new RegExp('\\b' + key + '\\s*:\\s*').exec(script.slice(call.index));
+    if (m) { value = jsStringAt(script, call.index + m.index + m[0].length); break; }
+  }
+  return { title: spec.title, kind: spec.kind, detail: oneLine(value) || spec.empty || '', input: spec.field && value ? { [spec.field]: value } : script };
+}
+
+// A script's result is a list of parts: a wall-time header, then what each
+// tool printed, either bare or wrapped in a JSON envelope with the exit code.
+function codexOutput(output) {
+  if (typeof output === 'string') return { output };
+  if (!Array.isArray(output)) return { output: JSON.stringify(output || '') };
+  const parts = [];
+  let failed = false;
+  for (const c of output) {
+    if (!c) continue;
+    if (c.type === 'input_image') { parts.push('[image]'); continue; }
+    const text = str(c.text);
+    if (/^Script completed\nWall time [\d.]+ seconds\n(?:Output:\n)?$/.test(text)) continue;
+    let o = null;
+    if (text.startsWith('{')) { try { o = JSON.parse(text); } catch (_) {} }
+    if (o && typeof o.output === 'string') {
+      if (typeof o.exit_code === 'number' && o.exit_code !== 0) failed = true;
+      parts.push(o.output);
+    } else parts.push(text);
+  }
+  return { output: parts.join('\n').trimEnd(), failed };
+}
+
 // Codex rollouts include response items and UI events for the same messages.
 // Read response items when present so the conversation is not shown twice.
 function codexTranscriptToEvents(raw) {
@@ -263,11 +328,15 @@ function codexTranscriptToEvents(raw) {
         message(p.role, text, row);
       } else if (p.type === 'function_call' || p.type === 'custom_tool_call') {
         let input = p.arguments || p.input;
+        if (p.name === 'exec' && typeof input === 'string') {
+          events.push(Object.assign({ type: 'tool', id: str(p.call_id), status: 'running' }, codexScriptTool(input)));
+          continue;
+        }
         if (typeof input === 'string') { try { input = JSON.parse(input); } catch (_) {} }
         events.push({ type: 'tool', id: str(p.call_id), title: str(p.name), kind: kindForTool(p.name), status: 'running', input, detail: toolDetail(p.name, input) });
       } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
-        const output = typeof p.output === 'string' ? p.output : JSON.stringify(p.output || '');
-        events.push({ type: 'tool', id: str(p.call_id), status: 'done', output });
+        const { output, failed } = codexOutput(p.output);
+        events.push({ type: 'tool', id: str(p.call_id), status: failed ? 'error' : 'done', output });
       }
     } else if (row.type === 'event_msg') {
       if (!hasMessages && p.type === 'user_message') message('user', str(p.message), row);

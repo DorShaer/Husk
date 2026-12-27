@@ -162,3 +162,28 @@ test('replaying an API error keeps the last real model instead of a CLI marker',
   const events = transcriptToEvents('claude', lines);
   assert.deepEqual(events.filter((e) => e.type === 'session').map((e) => e.model), ['claude-opus-4-6']);
 });
+
+test('codex script tool calls replay as the command they ran', () => {
+  const call = (id, input) => ({ type: 'response_item', payload: { type: 'custom_tool_call', call_id: id, name: 'exec', input } });
+  const out = (id, output) => ({ type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: id, output } });
+  const header = { type: 'input_text', text: 'Script completed\nWall time 0.9 seconds\nOutput:\n' };
+  const events = transcriptToEvents('codex', lines([
+    { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'go' }] } },
+    call('a', 'text(await tools.exec_command({sandbox_permissions:"require_escalated",cmd:`ls "a b" \\`x\\`\ncat f`}))\n'),
+    out('a', [header, { type: 'input_text', text: JSON.stringify({ exit_code: 2, output: 'no such file\n' }) }]),
+    call('b', "image((await tools.view_image({path:'/tmp/a.png'})).image_url)"),
+    out('b', [header, { type: 'input_image', image_url: 'data:image/png;base64,AAAA' }]),
+    call('c', 'text(await tools.write_stdin({session_id:7,chars:""}))'),
+    out('c', [header, { type: 'input_text', text: 'plain' }]),
+    call('d', 'await eval(load("sheet"))("post")'),
+  ]));
+  const tools = fold(events).items.filter((i) => i.kind === 'tool');
+  assert.deepStrictEqual(tools.map((t) => [t.title, t.detail, t.status]), [
+    ['Shell', 'ls "a b" `x` cat f', 'error'],
+    ['View image', '/tmp/a.png', 'done'],
+    ['Shell', 'wait for output', 'done'],
+    ['Script', 'await eval(load("sheet"))("post")', 'running'],
+  ]);
+  assert.deepStrictEqual(tools[0].input, { command: 'ls "a b" `x`\ncat f' });
+  assert.deepStrictEqual(tools.slice(0, 3).map((t) => t.output), ['no such file', '[image]', 'plain']);
+});
