@@ -18571,6 +18571,15 @@ body[data-mode="light"] .br-stage {
 .chat-changes-letter[data-status="deleted"], .chat-changes-letter[data-status="conflicted"] { color: var(--rose); }
 .cc-path, .chat-changes-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .cc-turn { flex: none; padding: 0 6px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); font-family: var(--font-body); font-size: 11px; line-height: 17px; }
+.cc-commits { flex: 0 1 auto; min-height: 96px; max-height: 45%; display: flex; flex-direction: column; gap: 6px; }
+.cc-commits .cc-files { flex: 0 1 auto; min-height: 0; max-height: none; }
+.cc-section, .cc-clean { flex: none; color: var(--text-3); font-size: var(--fs-label); }
+.cc-commit.is-open { color: var(--text); background: var(--bg-1); }
+.cc-sha { flex: none; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-mono); }
+.cc-subject { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-body); }
+.cc-when { flex: none; color: var(--text-3); font-family: var(--font-body); font-size: var(--fs-label); font-variant-numeric: tabular-nums; }
+.cc-in-commit { padding-left: 28px; }
+.cc-more { justify-content: center; color: var(--text-3); font-family: var(--font-body); }
 .cc-dhead { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .cc-dpath { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--fs-body); font-weight: 600; }
 .cc-diff { flex: 1 1 auto; min-height: 120px; overflow: auto; border: 1px solid var(--line-2); border-radius: var(--radius-card); background: var(--bg); font-family: var(--font-mono); font-size: var(--fs-body); line-height: 18px; tab-size: 2; scrollbar-width: thin; scrollbar-color: var(--line-3) transparent; }

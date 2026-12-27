@@ -12650,10 +12650,12 @@ ipcMain.handle('git:show', async (_e, { root, sha } = {}) => {
     const record = gitOut(['-C', rootAbs, 'show', '--no-patch', '--format=' + SC_LOG_FORMAT, '--end-of-options', v.value, '--'], opts);
     if (record === null) return { ok: false, error: 'there is no commit by that id here' };
     const stat = gitOut(['-C', rootAbs, 'show', '--numstat', '--find-renames', '--format=', '--end-of-options', v.value, '--'], opts) || '';
+    const named = gitOut(['-C', rootAbs, 'show', '--name-status', '--no-renames', '-z', '--format=', '--end-of-options', v.value, '--'], opts) || '';
+    const kinds = new Map(Array.from(named.matchAll(/([A-Z])\0([^\0]+)\0/g), (m) => [m[2], m[1]]));
     const parsed = GitRefs.parseNumstat(stat);
     const truncated = parsed.length > SC_MAX_ENTRIES;
     const files = (truncated ? parsed.slice(0, SC_MAX_ENTRIES) : parsed).map((f) => ({
-      status: f.oldPath ? 'R' : 'M',
+      status: f.oldPath ? 'R' : kinds.get(f.path) || 'M',
       path: f.path,
       oldPath: f.oldPath,
       adds: f.adds,

@@ -3151,6 +3151,12 @@ function canvasSend(text) {
   window.ChatCanvas.configure({
     root: () => chatWorkDir(TABS.get(activeTabId)),
     send: canvasSend,
+    // When the open chat began: its first message.
+    since: () => {
+      const first = (TABS.get(activeTabId)?.chatState?.items || []).find((it) => it.kind === 'user' && it.at);
+      const at = first ? new Date(first.at).getTime() : NaN;
+      return Number.isFinite(at) ? at : Infinity;
+    },
     goto: (page) => setPage(page),
     initGit: async (root) => {
       if (initializing.has(root)) return;

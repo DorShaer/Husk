@@ -46,7 +46,10 @@ function makeHome({ nonGit = false } = {}) {
   return { homeDir, bin, repo };
 }
 
-async function launch(homeDir, bin) {
+// With no login shell to answer, PATH holds still while a test edits it.
+const STILL_PATH = { SHELL: '/bin/false' };
+
+async function launch(homeDir, bin, env = {}) {
   const app = await electron.launch({
     // HUSK_SHOT_SCALE renders at a fixed device scale for release captures.
     args: [path.join(REPO_ROOT, 'src', 'main.js'), '--no-sandbox', ...(process.env.HUSK_SHOT_SCALE ? [`--force-device-scale-factor=${process.env.HUSK_SHOT_SCALE}`] : [])],
@@ -62,6 +65,7 @@ async function launch(homeDir, bin) {
       HUSK_CANVAS_TERMINAL_LOG: path.join(homeDir, 'terminal-input.txt'),
       HUSK_CANVAS_DEMO: process.env.HUSK_CANVAS_SHOT ? '1' : '',
       HUSK_E2E_REPLY: process.env.HUSK_CANVAS_SHOT ? 'The retry now backs off exponentially and caps at thirty seconds.' : process.env.HUSK_E2E_REPLY,
+      ...env,
     },
     timeout: 30_000,
   });
@@ -171,11 +175,78 @@ test('a turn that changes nothing leaves no card, and the canvas says the tree i
     await expect(pane.locator('.chat-changes')).toHaveCount(0);
 
     await win.locator('#btn-canvas').click();
-    await expect(win.locator('#chat-canvas .cc-empty-title')).toHaveText('Working tree is clean');
+    await expect(win.locator('#chat-canvas .cc-clean')).toHaveText('Working tree is clean');
   } finally {
     await app.close();
     fs.rmSync(homeDir, { recursive: true, force: true });
   }
+});
+
+test('commits are listed under the working tree, and a file since committed opens in its commit', async () => {
+  const { homeDir, bin, repo } = makeHome();
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' });
+  for (let i = 0; i < 16; i++) git('-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '--date=2020-01-01T00:00:00', '-m', `older ${i}`);
+  const { app, win } = await launch(homeDir, bin);
+  try {
+    const pane = win.locator('.chat-pane.show');
+    const canvas = win.locator('#chat-canvas');
+    await pane.locator('.chat-input').fill('add backoff');
+    await pane.locator('.chat-input').press('Enter');
+    await expect(pane.locator('.chat-perm')).toBeVisible();
+    fs.writeFileSync(path.join(repo, 'retry.js'), 'const backedOff = true;\n');
+    fs.mkdirSync(path.join(repo, 'sub'));
+    fs.writeFileSync(path.join(repo, 'sub', 'new.js'), 'const fresh = 1;\n');
+    await pane.locator('.chat-perm .chat-perm-btn', { hasText: /^Allow$/ }).click();
+    const card = pane.locator('.chat-changes');
+    await expect(card).toHaveCount(1);
+    git('add', '-A');
+    git('commit', '-q', '-m', 'Back off between retries');
+    fs.writeFileSync(path.join(repo, 'later.js'), 'const later = 1;\n');
+
+    await card.locator('.chat-changes-row', { hasText: 'retry.js' }).click();
+    const made = canvas.locator('.cc-commit', { hasText: 'Back off between retries' });
+    await expect(made).toHaveAttribute('aria-expanded', 'true');
+    await expect(made.locator('.cc-turn')).toHaveText('this chat');
+    await expect(canvas.locator('.cc-in-commit.is-on .cc-path')).toHaveText('retry.js');
+    await expect(canvas.locator('.cc-diff .sc-dl.is-add')).toContainText('backedOff');
+    await expect(canvas.locator('.cc-in-commit', { hasText: 'new.js' }).locator('.cc-letter')).toHaveText('A');
+    await canvas.locator('.cc-in-commit', { hasText: 'new.js' }).click();
+    await expect(canvas.locator('.cc-diff .sc-dl.is-add')).toContainText('fresh');
+
+    // The working tree keeps its own list, and only one file is selected at a time.
+    await canvas.locator('.cc-file', { hasText: 'later.js' }).click();
+    await expect(canvas.locator('.cc-file.is-on')).toHaveCount(1);
+    await expect(canvas.locator('.cc-diff .sc-dl.is-add')).toContainText('later');
+
+    await expect(canvas.locator('.cc-commit')).toHaveCount(15);
+    await canvas.locator('.cc-more').click();
+    await expect(canvas.locator('.cc-commit')).toHaveCount(Number(git('rev-list', '--count', 'HEAD')));
+    await expect(canvas.locator('.cc-more')).toHaveCount(0);
+
+    // With nothing left uncommitted, the panel opens on what this chat committed.
+    git('add', '-A');
+    git('commit', '-q', '-m', 'Add later');
+    await canvas.locator('#cc-close').click();
+    await win.evaluate(() => { window.ChatCanvas.open({}); });
+    await expect(canvas.locator('.cc-clean')).toBeVisible();
+    await expect(canvas.locator('.cc-commit').first()).toContainText('Add later');
+  } finally { await app.close(); fs.rmSync(homeDir, { recursive: true, force: true }); }
+});
+
+test('a chat in a subfolder reads diffs from the whole repository', async () => {
+  const { homeDir, bin, repo } = makeHome();
+  const sub = path.join(repo, 'pkg');
+  fs.mkdirSync(sub);
+  fs.writeFileSync(path.join(sub, 'inner.js'), 'const inner = 1;\n');
+  const config = path.join(homeDir, '.config', 'husk', 'config.json');
+  fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(fs.readFileSync(config, 'utf8')), agentCwd: sub }));
+  const { app, win } = await launch(homeDir, bin);
+  try {
+    await win.locator('#btn-canvas').click();
+    const canvas = win.locator('#chat-canvas');
+    await canvas.locator('.cc-file', { hasText: 'inner.js' }).click();
+    await expect(canvas.locator('.cc-diff .sc-dl.is-add')).toContainText('inner');
+  } finally { await app.close(); fs.rmSync(homeDir, { recursive: true, force: true }); }
 });
 
 test('a long list of PR checks scrolls to its last check in a short window', async () => {
@@ -364,7 +435,7 @@ test('non-Git folders show turn changes and diffs, and initialize Git only after
 
 test('without Git on PATH, local diffs work and Git setup can be discovered without restarting Husk', async () => {
   const { homeDir, bin, repo } = makeHome({ nonGit: true });
-  const { app, win } = await launch(homeDir, bin);
+  const { app, win } = await launch(homeDir, bin, STILL_PATH);
   try {
     // Remove Git from the actual Electron main process's lookup path. The
     // already-running fixture agent keeps its own environment and needs no Git.
@@ -460,7 +531,7 @@ test('read-only and replaced working folders cannot be initialized', async () =>
 
 test('losing Git during a turn reports an unavailable comparison instead of a false file receipt', async () => {
   const { homeDir, bin, repo } = makeHome();
-  const { app, win } = await launch(homeDir, bin);
+  const { app, win } = await launch(homeDir, bin, STILL_PATH);
   try {
     const pane = win.locator('.chat-pane.show');
     await pane.locator('.chat-input').fill('edit while git becomes unavailable');
