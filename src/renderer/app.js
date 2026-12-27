@@ -548,6 +548,7 @@ function activateTab(id) {
   applySplit();
   renderTabStrip();
   renderChatModeToggle();
+  followChatProject().catch(() => {});
   fitNow();
   try { focusActiveChat(); } catch (_) {}
   if (window.ChatCanvas && window.ChatCanvas.isOpen()) window.ChatCanvas.refresh();
@@ -2224,6 +2225,9 @@ function openNewTabMenu(event) {
 }
 
 async function openNewChatTab(opts = {}) {
+  // Beside an open chat, a new one starts in the same folder.
+  const beside = TABS.get(activeTabId);
+  if (!opts.cwd && !opts.shell && beside && !beside.isShell && beside.cwd) opts = { ...opts, cwd: beside.cwd };
   if (opts.cwd) { const cwd = await usableFolder(opts.cwd); if (!cwd) return null; opts = { ...opts, cwd }; }
   // A new chat is its own single pane, so any active split ends here. Without
   // this the new tab becomes active while neither half of the split, so its
@@ -3575,6 +3579,7 @@ function startChatForTab(tab) {
     const cwd = await usableFolder(chatWorkDir(tab));
     if (!cwd) { c.setStarting(false); c.setExited(true); tab.exited = true; return false; }
     tab.cwd = cwd;
+    if (tab.id === activeTabId) followChatProject().catch(() => {});
     try { res = await window.husk.chat.start({ tabId: tab.id, command: cmd, connection: tab.connection, cwd, replay: replaySeed, handoff: tab.handoff }); }
     catch (err) { res = { ok: false, error: (err && err.message) || String(err) }; }
     // Closed or switched away while starting: nothing here to update.
@@ -4339,8 +4344,8 @@ function chatStatusOf(t) {
     t.chatStartedAt ? `Started: ${new Date(t.chatStartedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '',
   ].filter(Boolean).join('\n');
   // The project chip beside the line already names the project's own folder.
-  const project = projectsCache.find((p) => p && p.id === activeProjectId);
-  const dir = project && project.path === dirFull ? '' : csBase(dirFull);
+  const project = projectForDir(dirFull);
+  const dir = !project || project.path === dirFull || project.realPath === dirFull ? '' : csBase(dirFull);
   return { cli, model, dir, st, detail };
 }
 
@@ -5387,7 +5392,8 @@ function workRoot() {
   const ws = (lastStats && lastStats.workspace) || {};
   const tab = TABS.get(activeTabId);
   const path = (tab && tab.cwd) || (chatSubBase && chatSubBase.dir) || (project ? project.path : '') || ws.cwd || (cfg && cfg.agentCwd) || huskHome || '';
-  const name = (project && project.name) || ws.name || (path ? path.split('/').filter(Boolean).pop() : '');
+  const own = projectForDir(path);
+  const name = (own && own.name) || (path ? path.split('/').filter(Boolean).pop() : ws.name || '');
   return { path, name };
 }
 
@@ -6033,7 +6039,7 @@ async function openProject(id) {
   let selectedPath = selected?.path;
   if (selectedPath) { selectedPath = await usableFolder(selectedPath); if (!selectedPath) return; }
   if (selected && selectedPath !== selected.path) {
-    await window.husk.config.set({ projects: projectsCache.map((p) => p.id === id ? { ...p, path: selectedPath } : p) });
+    await window.husk.config.set({ projects: projectsCache.map(({ realPath: _real, ...p }) => p.id === id ? { ...p, path: selectedPath } : p) });
   }
   const res = await window.husk.projects.setActive(id);
   if (!res || !res.ok) return;
@@ -6056,8 +6062,8 @@ async function clearActiveProject() {
   const res = await window.husk.projects.clearActive();
   if (!res || !res.ok) { toast((res && res.error) || 'Could not leave project', 'error'); return; }
   activeProjectId = null;
+  await restartPty({ cwd: (cfg && cfg.agentCwd) || huskHome });
   await refreshProjectsState();
-  await restartPty({ cwd: null });
   toast('Left project; the agent runs in your home folder', 'success');
 }
 
@@ -6081,12 +6087,35 @@ async function refreshProjectsState() {
   setChatSubBase({ tool: cmdShort, dir: cwdLabel });
 }
 
+// The saved project a folder belongs to: its own, else the nearest one above it.
+function projectForDir(dir) {
+  const at = String(dir || '');
+  const roots = (p) => [p.path, p.realPath].filter(Boolean);
+  const within = (root) => at === root || at.startsWith(root.replace(/[\\/]+$/, '') + (root.includes('\\') ? '\\' : '/'));
+  return projectsCache.filter((p) => p && roots(p).some(within)).sort((a, b) => b.path.length - a.path.length)[0] || null;
+}
+
+// The open chat decides the active project, so what the bar names is also
+// where new chats, Files and Source work. A folder outside every saved project
+// leaves the last one active and is named on its own.
+async function followChatProject() {
+  const tab = TABS.get(activeTabId);
+  updateActiveProjectChip();
+  if (!tab || tab.isShell || !tab.cwd) return;
+  const project = projectForDir(tab.cwd);
+  if (!project || project.id === activeProjectId) return;
+  const res = await window.husk.projects.setActive(project.id);
+  if (res && res.ok) await refreshProjectsState();
+}
+
 function updateActiveProjectChip() {
   const chip = document.getElementById('topbar-project');
   const label = document.getElementById('topbar-project-name');
   if (!chip || !label) return;
-  const active = projectsCache.find((p) => p.id === activeProjectId);
-  if (!active) { chip.hidden = true; label.textContent = ''; return; }
+  const tab = TABS.get(activeTabId);
+  const dir = tab && !tab.isShell ? tab.cwd : '';
+  const active = dir ? projectForDir(dir) : projectsCache.find((p) => p.id === activeProjectId);
+  if (!active && !dir) { chip.hidden = true; label.textContent = ''; return; }
   chip.hidden = false;
   label.textContent = active.name;
   chip.title = `Active project: ${active.name}\n${active.path}\nClick to manage projects`;

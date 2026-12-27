@@ -9285,7 +9285,8 @@ function _projectsList() {
 ipcMain.handle('projects:list', () => {
   return {
     ok: true,
-    projects: _projectsList(),
+    // A project reached through a link also answers to the folder it points at.
+    projects: _projectsList().map((p) => (p && p.path ? { ...p, realPath: realSessionPath(p.path) } : p)),
     activeProjectId: config.activeProjectId || null,
   };
 });
