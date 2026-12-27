@@ -2034,6 +2034,8 @@ function chooseDestinationChat(source, anchor) {
 }
 
 function chooseContinuation(tab, anchor, command, cwd) {
+  // Nothing said yet: there is no discussion to carry, so just switch.
+  if (!tab.chatState?.items?.some((item) => item.kind === 'user')) { switchDiscussion(tab, command, cwd, false).catch((err) => toast(err.message, 'error')); return; }
   contextMenu(anchor, [
     { label: 'Continue this discussion', run: () => switchDiscussion(tab, command, cwd, true) },
     { label: 'Start fresh', run: () => switchDiscussion(tab, command, cwd, false) },

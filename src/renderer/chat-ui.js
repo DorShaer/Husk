@@ -685,27 +685,7 @@
         sendNow.title = q === sendNowItem
           ? 'Interrupting the current reply to send this message'
           : 'Stop the current reply and send this message now';
-        sendNow.addEventListener('click', () => {
-          if (starting || exited || destroyed || gatePending || sendNowItem) return;
-          const index = queued.indexOf(q);
-          if (index < 0) return;
-          queued.splice(index, 1);
-          if (running) {
-            queued.unshift(q);
-            sendNowItem = q;
-            paintQueue();
-            doStop().then((res) => {
-              if (res && res.ok === false && sendNowItem === q) {
-                sendNowItem = null;
-                paintQueue();
-                apply({ type: 'error', text: 'Could not interrupt the current reply. The message remains queued.' });
-              }
-            });
-            return;
-          }
-          paintQueue();
-          doSend(q.text, q.images, q.at);
-        });
+        sendNow.addEventListener('click', () => sendQueuedNow(q));
         tag.appendChild(sendNow);
         const x = el('button', 'chat-queue-x', '\u00d7');
         x.type = 'button';
@@ -723,8 +703,32 @@
       queueBox.hidden = !queued.length;
       if (queued.length) { if (queueBox.parentNode !== list) list.appendChild(queueBox); updateTyping(); }
       else if (queueBox.parentNode) queueBox.remove();
+      syncComposer();
       forceScroll = true;
       schedule();
+    }
+    // Stop the running reply and send one queued item now. Shared by the per-item
+    // Send now button and the Enter-again shortcut on an empty composer.
+    function sendQueuedNow(q) {
+      if (starting || exited || destroyed || gatePending || sendNowItem) return;
+      const index = queued.indexOf(q);
+      if (index < 0) return;
+      queued.splice(index, 1);
+      if (running) {
+        queued.unshift(q);
+        sendNowItem = q;
+        paintQueue();
+        doStop().then((res) => {
+          if (res && res.ok === false && sendNowItem === q) {
+            sendNowItem = null;
+            paintQueue();
+            apply({ type: 'error', text: 'Could not interrupt the current reply. The message remains queued.' });
+          }
+        });
+        return;
+      }
+      paintQueue();
+      doSend(q.text, q.images, q.at);
     }
     function flushQueue() {
       if (queuePaused || !queued.length || running || starting || exited || destroyed || gatePending) return;
@@ -783,7 +787,7 @@
       pane.classList.toggle('is-exited', exited);
       input.placeholder = exited ? `${agentName} has exited. Press Restart to start a new session.`
         : starting ? `Starting ${agentName}...`
-          : running ? `Message ${agentName}  (Enter queues it for after this reply)`
+          : running ? (queued.length ? 'Your message is in queue. Press Enter again to send it now' : `Message ${agentName}  (Enter queues it for after this reply)`)
             : `Message ${agentName}  (Enter to send, Shift+Enter for a new line)`;
     }
 
@@ -1197,6 +1201,9 @@
         if (e.key === 'ArrowUp') { e.preventDefault(); moveAc(-1); return; }
         if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); acceptAc(); return; }
         if (e.key === 'Escape') { e.preventDefault(); acDismissed = true; closeAc(); return; }
+      }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && running && !sendNowItem && !input.value && !pendingText && queued.length) {
+        e.preventDefault(); sendQueuedNow(queued[queued.length - 1]); return;
       }
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); return; }
       if (e.key === 'Escape' && editingKey) { e.preventDefault(); cancelEdit(true); return; }
