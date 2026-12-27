@@ -232,7 +232,7 @@ contextBridge.exposeInMainWorld('husk', {
     resolveLiveTitle: (payload) => ipcRenderer.invoke('sessions:resolveLiveTitle', payload),
     rename: (payload) => ipcRenderer.invoke('sessions:rename', payload),
     resumeCommand: (payload) => ipcRenderer.invoke('sessions:resumeCommand', payload),
-    delete: (paths) => ipcRenderer.invoke('sessions:delete', { paths }),
+    delete: (items, opts) => ipcRenderer.invoke('sessions:delete', { items, confirm: !(opts && opts.confirmed) }),
   },
   // Agents a chat started that keep working on their own. Distinct from
   // `agents` below, which detects which agent CLIs are installed, and from the

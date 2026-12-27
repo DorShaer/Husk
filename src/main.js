@@ -29,6 +29,8 @@ const { openaiModels } = require('./lib/openai-stream');
 const { turnLineMs, lastLineMatchSteps } = require('./lib/session-activity');
 const { createFileFactsCache } = require('./lib/session-cache');
 const { activityFromEvents, peekFromEvents, peekFromTranscript, pulseFromTranscript } = require('./lib/session-peek');
+const { sessionTargets } = require('./lib/session-delete');
+const { opensAsDocument } = require('./lib/open-file');
 const { resolveInside, isInside, realParentInside, realPathInside } = require('./lib/path-confine');
 const { openCommand: bgOpenCommand, controlArgs: bgControlArgs, controlFailure: bgControlFailure } = require('./lib/bg-agent-open');
 const { isLive: agentIsLive, settle: agentSettle, waitingOn: agentWaitingOn, displayNeeds: agentDisplayNeeds } = require('./lib/agent-state');
@@ -11463,21 +11465,22 @@ ipcMain.handle('sessions:rename', (_e, payload = {}) => {
   return { ok: true, name };
 });
 
-// Permanently delete one or more claude session JSONL files.
-// Native confirm dialog runs in main; renderer just hands over paths.
+// Permanently delete sessions: the CLI's own record and what Husk keeps with it.
+// items: [{ path, agent, id }]. Asks natively unless the caller already did.
 ipcMain.handle('sessions:delete', async (_e, payload) => {
-  const paths = Array.isArray(payload?.paths) ? payload.paths : [];
-  if (!paths.length) return { ok: false, error: 'No sessions selected' };
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+  if (!items.length) return { ok: false, error: 'No sessions selected' };
 
-  const projectsDir = path.resolve(path.join(CLAUDE_DIR, 'projects'));
+  const roots = {
+    claude: path.join(CLAUDE_DIR, 'projects'),
+    copilot: path.join(COPILOT_DIR, 'session-state'),
+    codex: path.join(process.env.CODEX_HOME || path.join(HOME, '.codex'), 'sessions'),
+    gemini: path.join(GEMINI_DIR, 'tmp'),
+  };
   const safe = [];
-  for (const p of paths) {
-    if (typeof p !== 'string') continue;
-    const resolved = path.resolve(p);
-    // Must live under ~/.claude/projects and be a .jsonl file
-    if (!resolved.startsWith(projectsDir + path.sep)) continue;
-    if (!resolved.endsWith('.jsonl')) continue;
-    safe.push(resolved);
+  for (const it of items) {
+    const targets = it && sessionTargets({ agent: it.agent, file: it.path, id: it.id }, roots);
+    if (targets) safe.push({ path: it.path, agent: it.agent, id: String(it.id || ''), targets });
   }
   if (!safe.length) return { ok: false, error: 'No valid session paths' };
 
@@ -11491,19 +11494,25 @@ ipcMain.handle('sessions:delete', async (_e, payload) => {
       message: safe.length === 1
         ? 'Permanently delete this session?'
         : `Permanently delete ${safe.length} sessions?`,
-      detail: safe.map((p) => path.basename(p)).slice(0, 10).join('\n')
+      detail: safe.map((it) => path.basename(it.path)).slice(0, 10).join('\n')
         + (safe.length > 10 ? `\n…and ${safe.length - 10} more` : ''),
     });
     if (r.response !== 1) return { ok: false, cancelled: true };
   }
 
   const failed = [];
-  let deleted = 0;
-  for (const p of safe) {
-    try { fs.unlinkSync(p); deleted++; }
-    catch (err) { failed.push({ path: p, error: err.message }); }
+  const gone = [];
+  for (const it of safe) {
+    try {
+      for (const target of it.targets) fs.rmSync(target, { recursive: true });
+      gone.push(it.id);
+    } catch (err) { failed.push({ path: it.path, error: err.message }); continue; }
+    transcriptStore.remove(transcriptId(it.agent, it.id));
   }
-  return { ok: failed.length === 0, deleted, failed };
+  const without = (map) => Object.fromEntries(Object.entries(map && typeof map === 'object' ? map : {}).filter(([id]) => !gone.includes(id)));
+  config = { ...config, sessionNames: without(config.sessionNames), sessionFolderOf: without(config.sessionFolderOf) };
+  saveConfig(config);
+  return { ok: failed.length === 0, deleted: gone.length, failed };
 });
 
 // ─── File system actions ─────────────────────────────────────────────────────────

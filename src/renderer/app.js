@@ -1919,7 +1919,7 @@ function contextMenu(anchor, entries) {
   };
   for (const entry of entries) {
     if (entry.heading) { menu.append(csEl('div', 'cs-menu-group', entry.heading)); continue; }
-    const button = csEl('button', 'cs-menu-item', entry.label);
+    const button = csEl('button', 'cs-menu-item' + (entry.danger ? ' is-danger' : '') + (entry.current ? ' is-current' : ''), entry.label);
     button.type = 'button';
     button.setAttribute('role', 'menuitem');
     button.addEventListener('click', (ev) => { ev.stopPropagation(); close(); Promise.resolve(entry.run()).catch((err) => toast(err.message, 'error')); });
@@ -2003,8 +2003,32 @@ function chatCopyActions(session) {
 }
 window.huskChatActions = (tabId, anchor) => {
   const tab = TABS.get(tabId);
-  if (tab) contextMenu(anchor, chatCopyActions(chatIdentity(tab)));
+  if (!tab) return;
+  const identity = chatIdentity(tab);
+  contextMenu(anchor, [...chatCopyActions(identity),
+    ...(tab.isShell || !identity.id ? [] : [{ label: 'Delete chat', danger: true, run: () => deleteChat(identity, displayTitle(tab)) }])]);
 };
+// Deletes a chat from the Chat page: stops it wherever it is open, then
+// removes its saved session.
+async function deleteChat(session, title) {
+  const agent = session.owner || session.agent;
+  const listed = await window.husk.sessions.list({ agent });
+  const saved = (listed?.sessions || []).find((s) => s.id === session.id && (s.agent || agent) === agent);
+  if (!saved || !window.husk.sessionView.isDeletable(saved)) { toast('Husk found no saved session to delete for this chat.', 'info'); return; }
+  const ok = await openConfirmDialog({
+    title: 'Delete this chat?',
+    bodyHtml: `<strong>${escapeHtml(title)}</strong> and its saved history will be permanently deleted.`,
+    confirmLabel: 'Delete chat',
+    cancelLabel: 'Cancel',
+  });
+  if (!ok) return;
+  for (const t of [...TABS.values()]) if (!t.isShell && chatIdentity(t).id === session.id) await closeTab(t.id);
+  const res = await window.husk.sessions.delete([{ path: saved.path, agent, id: saved.id }], { confirmed: true });
+  if (!res?.ok) toast(res?.failed?.[0]?.error || res?.error || 'Delete failed', 'error');
+  else toast('Chat deleted', 'success');
+  sessionsFetchInvalidate();
+  csLoad();
+}
 async function moveDiscussionToId(source, vendor) {
   const id = await openTextDialog({ title: 'Move discussion to a chat', label: `${vendor} chat ID`, placeholder: 'Paste the destination chat ID', confirmLabel: 'Move discussion', maxLength: 200 });
   if (!id) return;
@@ -2139,7 +2163,7 @@ async function offerSavedHandoff(session, anchor) {
     const since = Date.now();
     const tab = await openNewChatTab({ command: a.command, cwd: source.cwd, forceChat: true, skipWelcome: true, handoff: source });
     if (tab && tab.mode !== 'chat') pasteHandoff(tab, prepared.context, since).catch(() => {});
-  } }))]);
+  } })), ...(window.husk.sessionView.isDeletable(session) ? [{ label: 'Delete chat', danger: true, run: () => deleteChat({ ...session, agent: session.agent || session.owner }, window.husk.sessionView.titleOf(session, (cfg && cfg.sessionNames) || {}) || 'This chat') }] : [])]);
 }
 
 // When each CLI last started a chat here, so menus can list the latest first.
@@ -12885,7 +12909,10 @@ async function sxDelete() {
   sxDeleting = true;
   sxPausePoll(true);
   try {
-    const res = await window.husk.sessions.delete(paths);
+    const res = await window.husk.sessions.delete(paths.map((p) => {
+      const s = sx.cache.find((row) => row.path === p) || {};
+      return { path: p, agent: s.agent, id: s.id };
+    }));
     if (res && res.cancelled) return false;
     if (!res || (!res.ok && !res.deleted)) { toast((res && res.error) || 'Delete failed', 'error'); return false; }
     toast(`Deleted ${res.deleted} session${res.deleted === 1 ? '' : 's'}`, 'success');

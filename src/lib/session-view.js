@@ -547,7 +547,7 @@ function formatSize(bytes) {
 
 // Only sessions the main process will actually delete are offered for it.
 function isDeletable(s) {
-  return !!(s && typeof s.path === 'string' && /\.jsonl$/.test(s.path));
+  return !!(s && typeof s.path === 'string' && s.path && (/\.jsonl$/.test(s.path) || s.agent === 'copilot'));
 }
 
 // The whole pipeline in one call, so the renderer has a single entry point and

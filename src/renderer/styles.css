@@ -5364,6 +5364,7 @@ body[data-sessions-col="on"] .chat-sessions { display: flex; }
   cursor: pointer;
 }
 .cs-menu-item:hover:not(:disabled) { background: var(--bg-3); }
+.cs-menu-item.is-danger { color: var(--rose); }
 .cs-menu-item:disabled { opacity: 0.45; cursor: default; }
 .cs-menu-sub { color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-mono); }
 .cs-menu-note { padding: 8px 10px; color: var(--text-3); font-size: var(--fs-label); }

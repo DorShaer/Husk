@@ -178,13 +178,19 @@ function createTranscriptStore({ dir, fs, maxBytes } = {}) {
     try { const st = fs.lstatSync(fileOf(id)); return st.isFile() && !st.isSymbolicLink() && st.size > 0; } catch (_) { return false; }
   }
 
+  function remove(id) {
+    if (!validId(id)) return;
+    open.delete(id);
+    try { fs.unlinkSync(fileOf(id)); } catch (_) {}
+  }
+
   function flushAll() { for (const id of open.keys()) flush(id); }
 
   function prune(days, now) {
     return pruneDir(fs, dir, days, now);
   }
 
-  return { append, flush, flushAll, read, has, prune, fileOf };
+  return { append, flush, flushAll, read, has, remove, prune, fileOf };
 }
 
 module.exports = { createTranscriptStore, transcriptId, pruneDir, writePrivate, MAX_BYTES };
