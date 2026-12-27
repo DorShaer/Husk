@@ -118,5 +118,21 @@ test('Codex compaction lifecycle is explicit and context errors are distinct fro
   assert.deepEqual(normalize('item/started', { item: { type: 'contextCompaction', id: 'c' } }), [{ type: 'compaction', phase: 'started' }]);
   assert.equal(normalize('item/completed', { item: { type: 'contextCompaction', id: 'c' } })[0].phase, 'completed');
   assert.equal(normalize('turn/completed', { turn: { status: 'failed', error: { codexErrorInfo: 'contextWindowExceeded', message: 'Conversation is full' } } })[0].limitKind, 'context');
-  assert.equal(normalize('turn/completed', { turn: { status: 'failed', error: { codexErrorInfo: 'usageLimitExceeded', message: 'Plan limit reached' } } })[0].limitKind, undefined);
+  assert.equal(normalize('turn/completed', { turn: { status: 'failed', error: { codexErrorInfo: 'usageLimitExceeded', message: 'Plan limit reached' } } })[0].limitKind, 'usage');
+});
+
+test('codex usage windows and effort levels reach the chat', () => {
+  const { normalizeCodexNotification, codexSession } = require('../../src/lib/codex-app-server');
+  const [ev] = normalizeCodexNotification('account/rateLimits/updated', { rateLimits: {
+    primary: { usedPercent: 100, resetsAt: 1000, windowDurationMins: 300 },
+    secondary: { usedPercent: 40, resetsAt: 9000, windowDurationMins: 10080 },
+    rateLimitReachedType: 'rate_limit_reached',
+  } });
+  assert.equal(ev.rejected, true);
+  assert.equal(ev.resetsAt, 1000000);
+  assert.deepEqual(ev.windows.map((w) => [w.window, w.pct]), [['short', 100], ['weekly', 40]]);
+  assert.deepEqual(normalizeCodexNotification('account/rateLimits/updated', { rateLimits: {} }), []);
+  const s = codexSession({ thread: { id: 't' }, model: 'm', reasoningEffort: 'medium' }, [{ id: 'm', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }] }]);
+  assert.equal(s.effort, 'medium');
+  assert.deepEqual(s.models.available[0].efforts, ['low', 'medium']);
 });

@@ -1903,10 +1903,11 @@ function contextMenu(anchor, entries) {
   menu.id = 'chat-context-menu';
   menu.setAttribute('role', 'menu');
   const rect = anchor?.getBoundingClientRect();
-  Object.assign(menu.style, { position: 'fixed', left: `${Math.max(8, Math.min(rect?.left || 320, innerWidth - 290))}px`, top: '0px', right: 'auto', bottom: 'auto', maxHeight: '70vh', overflowY: 'auto', width: '280px', zIndex: '250' });
+  Object.assign(menu.style, { position: 'fixed', left: `${Math.max(8, Math.min(rect?.left || 320, innerWidth - 328))}px`, top: '0px', right: 'auto', bottom: 'auto', maxHeight: '70vh', overflowY: 'auto', width: '320px', zIndex: '250' });
   let listenerTimer;
-  const close = () => { clearTimeout(listenerTimer); menu.remove(); document.removeEventListener('click', outside); document.removeEventListener('keydown', key); };
+  const close = () => { clearTimeout(listenerTimer); menu.remove(); document.removeEventListener('click', outside); document.removeEventListener('keydown', key); window.removeEventListener('resize', close); };
   menu.closeMenu = close;
+  window.addEventListener('resize', close);
   const outside = (ev) => { if (!menu.contains(ev.target)) close(); };
   const key = (ev) => {
     if (ev.key === 'Escape') { close(); anchor?.focus(); }
@@ -1918,11 +1919,14 @@ function contextMenu(anchor, entries) {
     }
   };
   for (const entry of entries) {
+    if (entry.title) { menu.append(csEl('div', 'chat-model-head', entry.title)); continue; }
     if (entry.heading) { menu.append(csEl('div', 'cs-menu-group', entry.heading)); continue; }
     const button = csEl('button', 'cs-menu-item' + (entry.danger ? ' is-danger' : '') + (entry.current ? ' is-current' : ''), entry.label);
     button.type = 'button';
     button.setAttribute('role', 'menuitem');
-    button.addEventListener('click', (ev) => { ev.stopPropagation(); close(); Promise.resolve(entry.run()).catch((err) => toast(err.message, 'error')); });
+    if (entry.current) button.setAttribute('aria-current', 'true');
+    if (entry.sub) button.append(csEl('span', 'cs-menu-sub', entry.sub));
+    button.addEventListener('click', (ev) => { ev.stopPropagation(); close(); Promise.resolve(entry.current ? null : entry.run()).catch((err) => toast(err.message, 'error')); });
     menu.append(button);
   }
   if (!entries.length) menu.append(csEl('div', 'cs-menu-note', 'No other installed CLI found.'));
@@ -1932,7 +1936,7 @@ function contextMenu(anchor, entries) {
   if (top < 8 && rect) top = rect.bottom + 6;
   menu.style.bottom = 'auto';
   menu.style.top = `${Math.max(8, Math.min(top, innerHeight - height - 8))}px`;
-  menu.querySelector('button')?.focus();
+  (menu.querySelector('.is-current') || menu.querySelector('button'))?.focus();
   listenerTimer = setTimeout(() => { document.addEventListener('click', outside); document.addEventListener('keydown', key); }, 0);
 }
 
@@ -2072,7 +2076,9 @@ async function offerAgentSwitch(tab, anchor) {
   const others = detectedAgents().filter((a) => a.command !== tabAgentCommand(tab).split(/\s+/)[0]);
   const { main, more } = window.HuskNewChatMenu.splitConnected(others, connectedClis());
   const item = (a) => ({ label: a.label, run: () => chooseContinuation(tab, anchor, a.command, chatWorkDir(tab)) });
-  contextMenu(anchor, [...main.map(item), ...(more.length ? [{ heading: 'More CLIs' }] : []), ...more.map(item)]);
+  const here = detectedAgents().find((a) => a.command === tabAgentCommand(tab).split(/\s+/)[0]);
+  contextMenu(anchor, !others.length ? [] : [{ title: 'CLI' }, ...(here ? [{ label: here.label, current: true }] : []),
+    ...main.map(item), ...(more.length ? [{ heading: 'More CLIs' }] : []), ...more.map(item)]);
 }
 window.huskMoveDiscussion = async (tabId, anchor) => {
   const tab = TABS.get(tabId);
@@ -2087,14 +2093,16 @@ window.huskMoveDiscussion = async (tabId, anchor) => {
 };
 async function offerFolderSwitch(tab, anchor) {
   const folders = projectsCache.filter((p) => p && p.path).map((p) => ({
-    label: p.name || p.path, run: () => chooseContinuation(tab, anchor, tabAgentCommand(tab), p.path),
+    label: p.name || p.path, sub: homeRelativePath(p.path), current: [p.path, p.realPath].includes(chatWorkDir(tab)),
+    run: () => chooseContinuation(tab, anchor, tabAgentCommand(tab), p.path),
   }));
+  if (!folders.some((f) => f.current)) folders.unshift({ label: csBase(chatWorkDir(tab)), sub: homeRelativePath(chatWorkDir(tab)), current: true });
   folders.push({ label: 'Other folder', run: async () => {
     const picked = await window.husk.dialog2.pickDir();
     const cwd = typeof picked === 'string' ? picked : picked?.path;
     if (cwd) chooseContinuation(tab, anchor, tabAgentCommand(tab), cwd);
   } });
-  contextMenu(anchor, folders);
+  contextMenu(anchor, [{ title: 'Folder' }, ...folders]);
 }
 function chatCanCompact(tab) {
   if (!tab?.chat || tab.exited || !tab.chatAlive || tab.connection === 'endpoint' || tab.compactUnsupported) return false;
@@ -3076,6 +3084,11 @@ function ensureChatPane(tab) {
       if (on) tab.turnBefore = turnSnapshot(tab);
       else { turnClosed(tab); titleFromFirstExchange(tab); }
     },
+    onOpenFile: async (file, fromRepo) => {
+      const r = await window.husk.fs.openFromChat({ tabId: tab.id, path: file, fromRepo });
+      if (!r || !r.ok) toast((r && r.error) || 'Could not open that file.', 'error');
+      else if (r.revealed) toast('Shown in its folder. Husk only opens documents and source files inside this chat\'s folder.', 'info');
+    },
     onOpenCanvas: (req) => {
       if (!TABS.has(tab.id) || !window.ChatCanvas) return;
       if (tab.id !== activeTabId) activateTab(tab.id);
@@ -3730,8 +3743,9 @@ async function restartChat(tab, opts = {}) {
     const now = await openConfirmDialog({ title: 'The agent is replying', destructive: false, bodyHtml: '<p>Restart now, or after this reply?</p>', confirmLabel: 'Restart now', cancelLabel: 'After this reply' });
     if (!now && tab.chat?.isRunning()) { tab.chat.pauseQueue?.(); tab.restartAfterReply = { ...opts, confirmed: true }; return; }
   }
+  // From here Enter queues, and the queue waits for the new agent.
   tab.chat?.pauseQueue?.();
-  const savedUi = tab.chat?.captureUi?.();
+  tab.chat?.setStarting(true);
   let command = opts.command || tabAgentCommand(tab);
   const exeOf = (c) => String(c || '').trim().split(/\s+/)[0];
   const agent = exeOf(command).toLowerCase();
@@ -3784,8 +3798,9 @@ async function restartChat(tab, opts = {}) {
   resetSpeechState();
   clearSessionContext();
   if (welcomeWanted() && !opts.skipWelcome && !history) $('#chat-empty').classList.add('show');
+  const savedUi = tab.chat?.captureUi?.();
   await startChatForTab(tab);
-  tab.chat?.restoreUi?.(savedUi);
+  tab.chat?.restoreUi?.(savedUi, { live: true });
   refreshShellStatusBar();
   try { const inv = await reloadMcpInventory(); snapshotLoadedMcps(inv); } catch (_) {}
   if (!opts.silent) toast(keep ? 'Agent restarted' : 'New session', 'success');
@@ -3869,7 +3884,7 @@ function csLiveState(t) {
   if (t.mode !== 'chat') return { kind: 'terminal', text: 'In the terminal' };
   const s = t.chatState || {};
   if (Array.isArray(s.pending) && s.pending.length) return { kind: 'needs', text: 'Needs approval' };
-  if (s.turnOpen || t.chatRunning) return { kind: 'running', text: 'Thinking...' };
+  if (s.turnOpen || t.chatRunning) return { kind: 'running', text: `${window.HuskChatEvents.threadActivity(s)}...` };
   if (t.chatAlive === false) return { kind: 'idle', text: 'Starting...' };
   const items = Array.isArray(s.items) ? s.items : [];
   return items.some((it) => it && it.kind === 'user') ? { kind: 'done', text: 'Done' } : { kind: 'idle', text: 'Ready' };
@@ -3887,7 +3902,7 @@ function csLiveCard(t) {
   const chips = [];
   const dir = csBase(chatWorkDir(t));
   if (dir) chips.push(dir);
-  if (s.model) chips.push(String(s.model));
+  if (s.model) chips.push(window.HuskModels.label(s.model, s.models && s.models.available));
   return {
     key: `t:${t.id}`, live: true, tabId: t.id,
     sessionId: tabSessionId(t),
@@ -3907,7 +3922,7 @@ function csPastCard(s, names) {
   const chips = [];
   const dir = SVm.basename(SVm.sessionCwd(s));
   if (dir) chips.push(dir);
-  if (s.model) chips.push(String(s.model));
+  if (s.model) chips.push(window.HuskModels.label(s.model, s.models && s.models.available));
   return {
     key: `s:${s.id}`, live: false, session: s, sessionId: s.id,
     agent: csBase(String(s.agent || 'agent').trim().split(/\s+/)[0]),
@@ -4325,8 +4340,6 @@ function csPaintAgentMenu() {
 // ─── Top bar: what the active chat is, and what it is doing right now ───────
 // Working means the agent wrote something within the agents' activity window,
 // not only that its process is up or its reply is open.
-const TCS_VERBS = { edit: 'Editing', read: 'Reading', execute: 'Running', search: 'Searching', fetch: 'Fetching', think: 'Delegating', delete: 'Deleting', move: 'Moving' };
-
 function tcsAgo(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s}s`;
@@ -4337,12 +4350,7 @@ function tcsAgo(ms) {
 
 // Keep activity categorical so commands and file paths cannot squeeze the header.
 function tcsActivity(t, s) {
-  const items = Array.isArray(s.items) ? s.items : [];
-  const last = items[items.length - 1];
-  const tool = [...items].reverse().find((it) => it && it.kind === 'tool' && it.status === 'running');
-  if (tool) return TCS_VERBS[tool.toolKind] || 'Using tools';
-  if (last && last.kind === 'text' && last.open) return 'Writing';
-  return 'Thinking';
+  return window.HuskChatEvents.threadActivity(s);
 }
 
 // One reading of the active chat: who it is, where, and what it is doing.
@@ -6151,8 +6159,9 @@ function updateActiveProjectChip() {
   const active = dir ? projectForDir(dir) : projectsCache.find((p) => p.id === activeProjectId);
   if (!active && !dir) { chip.hidden = true; label.textContent = ''; return; }
   chip.hidden = false;
-  label.textContent = active.name;
-  chip.title = `Active project: ${active.name}\n${active.path}\nClick to manage projects`;
+  label.textContent = active ? active.name : csBase(dir);
+  chip.title = active ? `Project: ${active.name}\n${active.path}\nClick to manage projects`
+    : `Folder: ${dir}\nNot a saved project. Click to manage projects`;
 }
 
 async function deleteProject(id, name) {
@@ -20935,6 +20944,46 @@ document.addEventListener('keydown', (e) => {
 }, true);
 
 $('#btn-palette').addEventListener('click', openPalette);
+// Find in the transcript on screen. A terminal keeps plain Ctrl+F for its CLI.
+document.addEventListener('keydown', (e) => {
+  if (currentPage !== 'chat' || e.altKey || String(e.key || '').toLowerCase() !== 'f') return;
+  if (isMac ? !e.metaKey : !e.ctrlKey) return;
+  if (document.querySelector('.modal:not([hidden]), .palette:not([hidden]), #agent-map:not([hidden])')) return;
+  const inPane = e.target?.closest?.('[data-session-id]');
+  const tab = TABS.get(inPane ? inPane.dataset.sessionId : activeTabId) || TABS.get(activeTabId);
+  if (!tab || (tab.mode !== 'chat' && !isMac && !e.shiftKey)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (tab.mode === 'chat' && tab.chat) tab.chat.openFind(); else terminalFind(tab).open();
+}, true);
+
+// Find over a terminal's scrollback, showing each match as the selection.
+function terminalFind(tab) {
+  if (tab.find) return tab.find;
+  let hits = [];
+  tab.find = window.HuskFind.create({
+    host: tab.el,
+    label: 'Find in this terminal',
+    search(query) {
+      hits = [];
+      tab.term.clearSelection();
+      const q = query.toLowerCase();
+      const buf = tab.term.buffer.active;
+      for (let y = 0; q && y < buf.length; y++) {
+        const line = buf.getLine(y)?.translateToString(true).toLowerCase() || '';
+        for (let x = line.indexOf(q); x !== -1; x = line.indexOf(q, x + q.length)) hits.push([x, y, q.length]);
+      }
+      return hits.length;
+    },
+    go(index) {
+      const [x, y, len] = hits[index];
+      tab.term.select(x, y, len);
+      tab.term.scrollToLine(Math.max(0, y - Math.floor(tab.term.rows / 3)));
+    },
+    onClose() { tab.term.focus(); },
+  });
+  return tab.find;
+}
 // On the chat page, a printable or edit key pressed with nothing focused hands
 // focus to the active terminal first, in the capture phase so the keystroke
 // still lands there.

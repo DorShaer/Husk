@@ -11,7 +11,7 @@
 // an immutable thread state the renderer paints.
 //
 // Chat events:
-//   { type: 'session', sessionId, model?, modes?, commands?, models? { current, available: [{ id, name }] } }
+//   { type: 'session', sessionId, model?, effort?, modes?, commands?, models? { current, available: [{ id, name, resolved?, efforts? }] } }
 //   { type: 'turn_start' }
 //   { type: 'user', text, images? [{ mimeType, data? }], at? }  the user's prompt (renderer-side)
 //   { type: 'text', text, at? }                  append to the open assistant text
@@ -327,7 +327,7 @@ function kindForTool(name) {
 // ─── reducer ─────────────────────────────────────────────────────────────────
 
 function emptyThread() {
-  return { items: [], turnOpen: false, sessionId: null, model: null, commands: [], modes: null, title: null, usage: null, billing: null, models: null, pending: [], seq: 0 };
+  return { items: [], turnOpen: false, sessionId: null, model: null, commands: [], modes: null, title: null, usage: null, billing: null, models: null, effort: null, pending: [], seq: 0 };
 }
 
 function lastItem(state) { return state.items.length ? state.items[state.items.length - 1] : null; }
@@ -386,6 +386,7 @@ function reduceThread(state, event) {
         commands: Array.isArray(event.commands) ? event.commands : s.commands,
         modes: event.modes || s.modes,
         models: event.models || s.models,
+        effort: event.effort || s.effort || null,
       });
     case 'turn_start':
       return Object.assign({}, closeOpen(s), { turnOpen: true });
@@ -480,7 +481,10 @@ function reduceThread(state, event) {
       const costUsd = s.billing === 'subscription' ? undefined : event.costUsd;
       const meta = { kind: 'meta', stopReason: event.stopReason, isError: !!event.isError, durationMs: event.durationMs, costUsd, text: event.text };
       const pending = s.pending.filter((id) => s.items.some((it) => it.kind === 'permission' && it.requestId === id && it.nonBlocking));
-      return appendItem(closed, meta, { turnOpen: false, pending });
+      const waiting = new Set(s.items.filter((it) => it.kind === 'permission' && pending.includes(it.requestId)).map((it) => it.toolCallId));
+      // A call with no result by now was cut off; a late result still updates it.
+      const settled = withItems(closed, closed.items.map((it) => (it.kind === 'tool' && it.status === 'running' && !waiting.has(it.id) ? Object.assign({}, it, { status: 'stopped' }) : it)));
+      return appendItem(settled, meta, { turnOpen: false, pending });
     }
     // Edit and resend: the thread is cut from the edited prompt onward so the
     // new prompt takes its place. The agent's own memory of the old exchange
@@ -528,6 +532,17 @@ function reduceThread(state, event) {
   }
 }
 
+const ACTIVITY = { edit: 'Editing', read: 'Reading', execute: 'Running', search: 'Searching', fetch: 'Fetching', think: 'Delegating', delete: 'Deleting', move: 'Moving' };
+
+// What an open turn is doing, in one word every surface shares.
+function threadActivity(state) {
+  const items = state && Array.isArray(state.items) ? state.items : [];
+  const i = findLastIndex(items, (it) => it && it.kind === 'tool' && it.status === 'running');
+  if (i !== -1) return ACTIVITY[items[i].toolKind] || 'Using tools';
+  const last = items[items.length - 1];
+  return last && last.kind === 'text' && last.open ? 'Writing' : 'Thinking';
+}
+
 function findLastIndex(arr, pred) {
   for (let i = arr.length - 1; i >= 0; i--) if (pred(arr[i])) return i;
   return -1;
@@ -543,6 +558,6 @@ function findLastIndex(arr, pred) {
 })({
   normalizeAcpUpdate, normalizeAcpPermission, normalizeAcpSession,
   normalizeClaudeEvent, parseRateLimitInfo, toolDetail, kindForTool,
-  emptyThread, reduceThread, modelValue,
+  emptyThread, reduceThread, modelValue, threadActivity,
 });
 })();

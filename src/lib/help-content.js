@@ -21,7 +21,7 @@
       title: 'Keyboard shortcuts',
       intro: 'App shortcuts yield to terminal input. Navigation shortcuts do not change pages while you are typing in a field.',
       sections: [
-        { title: 'Move around', rows: [['Ctrl/Cmd + Shift + K', 'Open the command palette from anywhere'], ['Ctrl/Cmd + K', 'Open the palette outside a terminal'], ['Alt + A', 'Open the Agents center outside text fields and terminals'], ['Alt + 1 / 2 / 3', 'Chat / Skills / Sessions'], ['Alt + 4 / 5 / 6 / 7', 'Files / MCP / Preferences / Agents library']] },
+        { title: 'Move around', rows: [['Ctrl/Cmd + Shift + K', 'Open the command palette from anywhere'], ['Ctrl/Cmd + K', 'Open the palette outside a terminal'], ['Ctrl/Cmd + F', 'Find in the open chat (Ctrl + Shift + F in a terminal)'], ['Alt + A', 'Open the Agents center outside text fields and terminals'], ['Alt + 1 / 2 / 3', 'Chat / Skills / Sessions'], ['Alt + 4 / 5 / 6 / 7', 'Files / MCP / Preferences / Agents library']] },
         { title: 'Write in native chat', rows: [['Enter', 'Send a message, or queue it while the agent replies'], ['Shift + Enter', 'Insert a new line'], ['Up / Down', 'Recall prompts when the composer is empty or already recalling history'], ['Escape', 'Dismiss the current overlay, or stop a reply from its composer']] },
         { title: 'Terminal input and window controls', rows: [['Ctrl + R / Ctrl + K / Ctrl + \\', 'Sent to the focused shell or CLI'], ['F5 / Ctrl/Cmd + Shift + R', 'Reload the window while keeping live sessions'], ['Ctrl/Cmd + R', 'Reload outside a terminal'], ['Ctrl/Cmd + \\', 'Toggle split view outside a terminal'], ['Ctrl/Cmd + plus / minus / 0', 'Zoom in / out / reset outside a terminal']] },
       ],

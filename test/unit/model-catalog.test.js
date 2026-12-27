@@ -258,3 +258,12 @@ test('catalog normalization retains provider descriptions without adding empty m
   const { uniqueModels } = require('../../src/lib/model-catalog');
   assert.deepEqual(uniqueModels([{ value: 'gpt-fixture', label: 'GPT Fixture', description: 'A model description.' }, { value: 'gpt-fixture', label: 'Duplicate' }, { value: 'plain-model', label: 'Plain' }]), [{ value: 'gpt-fixture', label: 'GPT Fixture', description: 'A model description.' }, { value: 'plain-model', label: 'Plain' }]);
 });
+
+test('models a CLI has answered with join its list once, by name', () => {
+  const { usedModelRows } = require('../../src/lib/model-catalog');
+  const listed = [{ id: 'default', resolved: 'claude-opus-5-5', efforts: ['low', 'high'] }, { id: 'claude-sonnet-5' }];
+  const rows = usedModelRows(['claude-opus-5-6', 'claude-opus-5-5', 'claude-sonnet-5', 'claude-haiku-4-5-20251001'], listed);
+  assert.deepEqual(rows.map((r) => [r.id, r.name]), [['claude-opus-5-6', 'Opus 5.6'], ['claude-haiku-4-5-20251001', 'Claude Haiku 4 5 20251001']]);
+  assert.deepEqual(rows[0].efforts, ['low', 'high']);
+  assert.deepEqual(usedModelRows(undefined, listed), []);
+});

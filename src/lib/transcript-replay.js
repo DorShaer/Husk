@@ -233,10 +233,10 @@ function copilotEventsToEvents(raw) {
 // under one call named `exec`. These name the tool the script reaches for and
 // the argument a reader recognises it by.
 const CODEX_TOOLS = {
-  exec_command: { title: 'Shell', kind: 'execute', keys: ['cmd'], field: 'command' },
-  write_stdin: { title: 'Shell', kind: 'execute', keys: ['chars'], empty: 'wait for output' },
-  view_image: { title: 'View image', kind: 'read', keys: ['path'], field: 'path' },
-  web__run: { title: 'Web search', kind: 'fetch', keys: ['q', 'ref_id'] },
+  exec_command: { title: 'Shell', kind: 'execute', keys: [/\bcmd\s*:\s*/], field: 'command' },
+  write_stdin: { title: 'Shell', kind: 'execute', keys: [/\bchars\s*:\s*/], empty: 'wait for output' },
+  view_image: { title: 'View image', kind: 'read', keys: [/\bpath\s*:\s*/], field: 'path' },
+  web__run: { title: 'Web search', kind: 'fetch', keys: [/\bq\s*:\s*/, /\bref_id\s*:\s*/] },
 };
 
 // The JS string literal that opens at s[i], unescaped; '' when there is none.
@@ -266,7 +266,7 @@ function codexScriptTool(script) {
   if (!spec) return { title: call[1], kind: 'other', detail: oneLine(script.slice(call.index + call[0].length)), input: script };
   let value = '';
   for (const key of spec.keys) {
-    const m = new RegExp('\\b' + key + '\\s*:\\s*').exec(script.slice(call.index));
+    const m = key.exec(script.slice(call.index));
     if (m) { value = jsStringAt(script, call.index + m.index + m[0].length); break; }
   }
   return { title: spec.title, kind: spec.kind, detail: oneLine(value) || spec.empty || '', input: spec.field && value ? { [spec.field]: value } : script };

@@ -427,6 +427,7 @@
     },
     "chatmode": {
       "specs": [
+        "chat-controls.spec.js",
         "chat-mode.spec.js",
         "help.spec.js",
         "qa-layout-paste.spec.js",
@@ -471,6 +472,7 @@
         "src/lib/chat-runtime.js",
         "src/renderer/chat-md.js",
         "src/renderer/chat-ui.js",
+        "src/renderer/find-bar.js",
         "src/renderer/model-picker.js",
         "src/renderer/chat-canvas.js",
         "src/lib/turn-changes.js",

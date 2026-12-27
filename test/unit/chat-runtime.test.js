@@ -71,7 +71,7 @@ test('acp start handshakes, creates a session and emits the session event', asyn
   assert.deepEqual(r, { ok: true, transport: 'acp', sessionId: 'S1' });
   assert.equal(events[0].ev.type, 'session');
   assert.equal(events[0].ev.sessionId, 'S1');
-  assert.deepEqual(rt.info('t1'), { transport: 'acp', sessionId: 'S1', pid: 4242, turnOpen: false });
+  assert.deepEqual(rt.info('t1'), { transport: 'acp', sessionId: 'S1', cwd: '/w', pid: 4242, turnOpen: false });
 });
 
 async function startedAcp() {

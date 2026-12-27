@@ -11,9 +11,25 @@ window.HuskModels = (() => {
     return (items || []).map((m) => ({ id: text(m.id || m.value), name: text(m.name || m.label || m.id || m.value), desc: text(m.description || m.desc) }))
       .filter((m) => m.id && !seen.has(m.id) && seen.add(m.id));
   }
+  const cliName = (command) => text(command).trim().split(/\s+/)[0].split(/[\\/]/).pop();
+  // The row for a model named by id, by name or by the id an alias stands for.
+  function find(items, model) {
+    const list = items || [];
+    return list.find((m) => m.id === model || m.name === model)
+      || list.find((m) => m.resolved === model && m.id !== 'default')
+      || list.find((m) => m.resolved === model);
+  }
+  // A model's readable name: its row's, else "Opus 5.6" for claude-opus-5-6.
+  function label(model, items) {
+    const row = find(items, model);
+    if (row && row.id !== 'default') return row.name;
+    const [vendor, family, ...version] = text(model).split('-');
+    const plain = vendor === 'claude' && family && version.length > 0 && version.length < 3 && version.every((v) => /^\d{1,2}$/.test(v));
+    return plain ? `${family[0].toUpperCase()}${family.slice(1)} ${version.join('.')}` : text(model);
+  }
   async function load({ command, available = [], current = null, refresh = false } = {}) {
     const live = rows(available);
-    if (live.length > 1 && !refresh) return { rows: live, current, sourceLabel: `Listed by ${command}`, models: live.map(m => ({ value: m.id, label: m.name, description: m.desc })) };
+    if (live.length > 1 && !refresh) return { rows: live, current, sourceLabel: `Listed by ${cliName(command)}`, models: live.map(m => ({ value: m.id, label: m.name, description: m.desc })) };
     const key = `${command}:${refresh}`;
     if (!pending.has(key)) {
       const request = window.husk.models.list({ command, refresh }).catch(err => ({ models: [], error: err.message || 'Could not load models.' }));
@@ -37,7 +53,8 @@ window.HuskModels = (() => {
     button.setAttribute('aria-checked', String(model.id === current));
     button.dataset.model = model.id;
     button.append(element('span', 'chat-model-name', model.name));
-    if (model.id !== model.name) button.append(element('span', 'chat-model-id', model.id));
+    // A one-word alias adds nothing under the name it stands for.
+    if (model.id !== model.name && !/^[a-z]+$/.test(model.id)) button.append(element('span', 'chat-model-id', model.id));
     if (model.desc) button.append(element('span', 'chat-model-desc', model.desc));
     button.addEventListener('click', () => choose(model.id, model.name));
     return button;
@@ -79,7 +96,7 @@ window.HuskModels = (() => {
     if (command !== binding.command() || !select.isConnected) { close(); return; }
     menu.replaceChildren();
     const head = element('div', 'chat-model-head', 'Model');
-    head.append(element('span', 'chat-model-source', catalog.sourceLabel || `Listed by ${command}`));
+    head.append(element('span', 'chat-model-source', catalog.sourceLabel || `Listed by ${cliName(command)}`));
     menu.append(head);
     const choose = (id) => {
       if (![...select.options].some(o => o.value === id)) {
@@ -131,5 +148,5 @@ window.HuskModels = (() => {
   document.addEventListener('focusin', e => { if (openMenu && e.target !== openMenu.select && !openMenu.menu.contains(e.target)) close(); });
   document.addEventListener('scroll', e => { if (openMenu && e.target.contains?.(openMenu.select)) close(); }, true);
   window.addEventListener('resize', () => close());
-  return { load, rows, item, bind, close };
+  return { load, rows, find, label, item, bind, close };
 })();

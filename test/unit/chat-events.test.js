@@ -318,3 +318,18 @@ test('internal model markers never replace a reported model in replayed state', 
   assert.equal(state.model, 'claude-opus-4-6');
   assert.equal(reduceThread(emptyThread(), { type: 'session', model: '<synthetic>' }).model, null);
 });
+
+test('an open turn reads the same everywhere and a cut-off call settles when it ends', () => {
+  const { emptyThread, reduceThread, threadActivity } = require('../../src/lib/chat-events');
+  const run = (events) => events.reduce(reduceThread, emptyThread());
+  const start = [{ type: 'user', text: 'go' }];
+  assert.equal(threadActivity(run(start)), 'Thinking');
+  assert.equal(threadActivity(run([...start, { type: 'text', text: 'a' }])), 'Writing');
+  const parallel = [...start,
+    { type: 'tool', id: 'a', title: 'Bash', kind: 'execute', status: 'running' },
+    { type: 'tool', id: 'b', title: 'Read', kind: 'read', status: 'done' }];
+  assert.equal(threadActivity(run(parallel)), 'Running');
+  const ended = run([...parallel, { type: 'turn_end', stopReason: 'cancelled' }]);
+  assert.deepEqual(ended.items.filter((i) => i.kind === 'tool').map((i) => i.status), ['stopped', 'done']);
+  assert.equal(reduceThread(ended, { type: 'tool', id: 'a', status: 'done' }).items.find((i) => i.id === 'a').status, 'done');
+});

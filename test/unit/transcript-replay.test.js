@@ -182,7 +182,7 @@ test('codex script tool calls replay as the command they ran', () => {
     ['Shell', 'ls "a b" `x` cat f', 'error'],
     ['View image', '/tmp/a.png', 'done'],
     ['Shell', 'wait for output', 'done'],
-    ['Script', 'await eval(load("sheet"))("post")', 'running'],
+    ['Script', 'await eval(load("sheet"))("post")', 'stopped'],
   ]);
   assert.deepStrictEqual(tools[0].input, { command: 'ls "a b" `x`\ncat f' });
   assert.deepStrictEqual(tools.slice(0, 3).map((t) => t.output), ['no such file', '[image]', 'plain']);

@@ -408,6 +408,8 @@ const DEFAULT_CONFIG = {
   uiZoom: null,
   // CLI commands the user chose not to see: left out of menus and session lists.
   hiddenClis: [],
+  // Model ids each CLI has answered with, newest first, by CLI name.
+  usedModels: {},
 };
 
 // The theme an install shows when its config file carries no `theme` key, so it
@@ -1461,6 +1463,7 @@ function readActiveSessionStats() {
         }
       } catch (_) {}
     }
+    if (model) noteUsedModels('claude', [model]);
     // Model preference. The transcript records the model each turn ran on, so
     // it names what this session uses. settings.json holds the default for new
     // sessions; it wins only when the session has no turn yet, or when it
@@ -1769,6 +1772,8 @@ const chatRuntime = createChatRuntime({
   // Test runs shorten the handshake wait; unset in normal use.
   handshakeMs: Number(process.env.HUSK_HANDSHAKE_MS) || undefined,
   retryDelayMs: process.env.HUSK_HANDSHAKE_MS ? 100 : undefined,
+  usedModels: (command, available) => usedModelRows((config.usedModels || {})[agentBaseName(command)], available),
+  onModelUsed: (command, model) => noteUsedModels(command, [model]),
   contextWindow: (model, cwd, used) => resolveContextWindow(cwd || null, model, used || 0),
   log: (line) => { try { console.error(`[chat] ${line}`); } catch (_) {} },
 });
@@ -2393,6 +2398,7 @@ ipcMain.handle('openai:models', (_e, { baseUrl, apiKey } = {}) => new Promise((r
   openaiModels({ baseUrl, apiKey }, (err, models) => resolve(err ? { ok: false, error: err.message } : { ok: true, models: Array.isArray(models) ? models : [] }));
 }));
 ipcMain.handle('chat:setModel', (_e, { tabId, modelId, modelName } = {}) => chatRuntime.setModel({ tabId, modelId, modelName }));
+ipcMain.handle('chat:setEffort', (_e, { tabId, effort } = {}) => chatRuntime.setEffort({ tabId, effort }));
 ipcMain.handle('chat:stop', async (_e, { tabId } = {}) => {
   pendingHandoffs.delete(tabId);
   const r = await chatRuntime.stop({ tabId });
@@ -2445,6 +2451,7 @@ const {
   parseModelCatalog,
   providerLabel,
   titleFromId,
+  usedModelRows,
   uniqueModels,
   fallbackModelsFor,
   isModelValueUsable,
@@ -4853,6 +4860,17 @@ function safeAgentCommandHead(agentCommand) {
   return { exe, base, args: tokens.slice(1) };
 }
 
+const USED_MODELS_MAX = 12;
+function noteUsedModels(command, ids) {
+  const name = agentBaseName(command);
+  const all = config.usedModels && typeof config.usedModels === 'object' ? config.usedModels : {};
+  const before = Array.isArray(all[name]) ? all[name] : [];
+  const fresh = [...new Set(ids)].filter((id) => !before.includes(id) && isModelValueUsable(id, name));
+  if (!fresh.length) return;
+  config = { ...config, usedModels: { ...all, [name]: [...fresh, ...before].slice(0, USED_MODELS_MAX) } };
+  saveConfig(config);
+}
+
 function savedRoutingModels(vendor) {
   const entry = config.modelRouting && typeof config.modelRouting === 'object'
     ? config.modelRouting[vendor]
@@ -5192,7 +5210,7 @@ ipcMain.handle('config:get', () => {
 });
 ipcMain.handle('config:recovery', () => configRecovery);
 // Config keys the renderer may not write.
-const CONFIG_KEYS_MAIN_OWNS = new Set(['statuslineTrust', 'background', 'scannerPath', 'trustedPublishers']);
+const CONFIG_KEYS_MAIN_OWNS = new Set(['statuslineTrust', 'background', 'scannerPath', 'trustedPublishers', 'usedModels']);
 
 ipcMain.handle('config:set', (_e, partial) => {
   const incoming = {};
@@ -11518,6 +11536,24 @@ ipcMain.handle('sessions:delete', async (_e, payload) => {
 // ─── File system actions ─────────────────────────────────────────────────────────
 
 ipcMain.handle('fs:open', (_e, p) => { if (!p) return false; shell.openPath(p); return true; });
+
+// Opens a file a chat wrote in the desktop's own app for it. A file outside the
+// chat's folder, or one the desktop would run, is shown in its folder instead.
+ipcMain.handle('fs:openFromChat', async (_e, { tabId, path: name, fromRepo } = {}) => {
+  const chat = chatRuntime.info(tabId);
+  if (!chat || !chat.cwd || typeof name !== 'string' || !name || name.includes('\0')) return { ok: false, error: 'This chat is not running.' };
+  let base = chat.cwd;
+  if (fromRepo) base = String(await gitOutA(['-C', chat.cwd, 'rev-parse', '--show-toplevel']) || '').trim() || base;
+  const file = path.resolve(base, name);
+  let stat;
+  try { stat = fs.statSync(file); } catch (_) { return { ok: false, error: 'That file is no longer there.' }; }
+  if (!stat.isFile() || !realPathInside(file, base) || !opensAsDocument(fs.realpathSync(file), stat)) {
+    shell.showItemInFolder(file);
+    return { ok: true, revealed: true };
+  }
+  const error = await shell.openPath(file);
+  return error ? { ok: false, error } : { ok: true };
+});
 
 // Files in the agent's "context" tray (CONTEXT_DIR). Listed
 // under the Chat section in the rail so the user can see at a glance what

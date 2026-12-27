@@ -18138,6 +18138,58 @@ body.is-resizing-status iframe, body.is-resizing-status .term-pane { pointer-eve
 }
 .chat-edit-cancel:hover { background: var(--bg-3); color: var(--text); }
 
+/* A usage limit in force: when it lifts and what to do meanwhile. */
+.chat-hold {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 0 0 8px; padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--amber) 8%, transparent);
+  color: var(--text); font-size: var(--fs-label);
+}
+.chat-hold[hidden] { display: none; }
+.chat-hold-text { flex: 1 1 220px; min-width: 0; }
+.chat-hold-time { height: 24px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--bg-1); color: var(--text); font-family: inherit; font-size: var(--fs-label); }
+
+/* The way back down, offered while the reader is up the thread. */
+.chat-jump {
+  position: absolute; left: 50%; bottom: 100%; z-index: 5;
+  transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; margin-bottom: 10px; padding: 0 14px 0 10px;
+  border: 1px solid var(--line-2); border-radius: var(--radius-pill);
+  background: linear-gradient(var(--bg-2), var(--bg-2)), var(--notif-bg);
+  color: var(--text); box-shadow: var(--shadow-overlay);
+  font-family: inherit; font-size: var(--fs-label); cursor: pointer;
+}
+.chat-jump[hidden] { display: none; }
+.chat-jump svg { width: 14px; height: 14px; }
+.chat-jump:hover { border-color: var(--line-3); }
+
+/* Find in a chat or a terminal. */
+.find-bar {
+  position: absolute; top: 10px; right: 18px; z-index: 30;
+  display: flex; align-items: center; gap: 4px;
+  width: min(380px, calc(100% - 36px)); height: 40px; padding: 0 6px 0 12px;
+  border: 1px solid var(--line-2); border-radius: 10px;
+  background: linear-gradient(var(--bg-2), var(--bg-2)), var(--notif-bg);
+  box-shadow: var(--shadow-overlay);
+}
+.find-bar[hidden] { display: none; }
+body .find-bar input.find-input,
+body .find-bar input.find-input:focus {
+  flex: 1 1 auto; min-width: 0; height: 100%; padding: 0;
+  border: 0 !important; outline: none; box-shadow: none !important;
+  background: transparent !important; color: var(--text);
+  font-family: inherit; font-size: var(--fs-body);
+}
+.find-count { flex: none; padding: 0 6px; color: var(--text-3); font-size: var(--fs-label); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.find-btn { flex: none; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); font-size: 14px; cursor: pointer; }
+.find-btn:hover:not(:disabled) { background: var(--bg-3); color: var(--text); }
+.find-btn:disabled { opacity: 0.4; cursor: default; }
+::highlight(husk-find) { background-color: color-mix(in srgb, var(--amber) 32%, transparent); }
+::highlight(husk-find-current) { background-color: var(--amber); color: #1a1a1a; }
+
 /* Queued prompts sit in the thread as faded user bubbles with a small tag,
    so they read as sent-next rather than as a separate strip. */
 .chat-queue { display: flex; flex-direction: column; gap: var(--space-3); }
@@ -18164,8 +18216,8 @@ body.is-resizing-status iframe, body.is-resizing-status .term-pane { pointer-eve
 :is(.chat-model-btn, .chat-context-btn) { cursor: pointer; border-color: var(--line-2); }
 :is(.chat-model-btn, .chat-context-btn):hover { background: var(--bg-3); color: var(--text); }
 .chat-model-menu {
-  position: absolute; right: 16px; bottom: 100%; margin-bottom: 8px; z-index: 40;
-  min-width: 260px; max-width: 420px; max-height: 320px; overflow-y: auto;
+  position: absolute; z-index: 40;
+  overflow: hidden auto;
   padding: 6px;
   border: 1px solid var(--line-2); border-radius: 10px;
   background: linear-gradient(var(--bg-2), var(--bg-2)), var(--notif-bg);
@@ -18181,12 +18233,14 @@ body.is-resizing-status iframe, body.is-resizing-status .term-pane { pointer-eve
   font-family: inherit; font-size: var(--fs-body); text-align: left; cursor: pointer;
 }
 .chat-model-item:hover { background: var(--bg-3); }
-.chat-model-item.is-current { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+/* Keyboard position reads as hover; only the choice in use is tinted. */
+body :is(.chat-model-item, .cs-menu-item):focus-visible { outline: none; box-shadow: none; background: var(--bg-3); }
+body :is(.chat-model-item, .cs-menu-item).is-current { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .chat-model-id, .chat-model-desc { color: var(--text-3); font-size: var(--fs-label); }
 .chat-model-id { font-family: var(--font-mono); }
 
 .chat-model-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.chat-model-source { text-transform: none; letter-spacing: 0; color: var(--text-3); font-size: var(--fs-label); white-space: nowrap; }
+.chat-model-source { text-transform: none; letter-spacing: 0; color: var(--text-3); font-size: var(--fs-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .chat-model-custom { display: flex; gap: 6px; margin: 6px 4px 2px; padding-top: 8px; border-top: 1px solid var(--line); }
 .chat-model-custom-input { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--bg-1); color: var(--text); font-family: var(--font-mono); font-size: var(--fs-mono); }
 .chat-model-custom-go { flex: none; height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: var(--accent); color: var(--on-accent); font-family: inherit; font-size: var(--fs-label); font-weight: 600; cursor: pointer; }
@@ -18668,6 +18722,9 @@ body[data-mode="light"] .br-stage {
 .chat-changes-open { margin-left: auto; color: var(--text-3); }
 .chat-changes-list { display: flex; flex-direction: column; }
 .chat-changes-row { min-height: 28px; padding: 0 12px; border-top: 1px solid var(--line); font-family: var(--font-mono); }
+.chat-changes-line { display: flex; align-items: center; border-top: 1px solid var(--line); }
+.chat-changes-line .chat-changes-row { flex: 1 1 auto; min-width: 0; border-top: 0; }
+.chat-changes-line .chat-file-open { margin-right: 6px; }
 .chat-changes-row:hover { background: var(--bg-2); color: var(--text); }
 .chat-changes-more { font-family: inherit; color: var(--text-3); }
 .chat-pr { align-self: flex-start; max-width: 100%; margin: 6px 0; display: inline-flex; align-items: center; gap: 9px; height: 32px; padding: 0 13px; border: 1px solid var(--line-2); border-radius: var(--radius-pill); background: var(--bg-1); color: var(--text); font: inherit; font-size: var(--fs-label); cursor: pointer; }

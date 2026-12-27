@@ -38,7 +38,7 @@ const HANDSHAKE_MS = 20000;
 // A start that timed out is tried once more after this pause, with twice the time.
 const RETRY_DELAY_MS = 1000;
 
-function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, recordPrompt, appVersion, platform, comSpec, log, handshakeMs, retryDelayMs, controlTimeoutMs, contextWindow } = {}) {
+function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, recordPrompt, appVersion, platform, comSpec, log, handshakeMs, retryDelayMs, controlTimeoutMs, contextWindow, usedModels, onModelUsed } = {}) {
   // Resolve a model's context-window size for the composer meter. Injected by the
   // host, which owns the model table; without it the claude chip stays hidden.
   const windowFor = typeof contextWindow === 'function' ? contextWindow : () => null;
@@ -56,6 +56,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
   // are kept as-is since the resolved event follows them in the log.
   function record(s, ev) {
     if (!s || !ev) return;
+    if (ev.models && Array.isArray(ev.models.available)) s.models = ev.models.available;
     const timed = ev.type === 'user' || ev.type === 'text' || ev.type === 'text_final';
     const rawAt = Number(ev.at);
     const item = timed
@@ -409,8 +410,17 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
         const rid = String(ev.response.request_id || '');
         const body = ev.response.response || {};
         if (rid === s.initId && Array.isArray(body.models) && body.models.length) {
-          const available = body.models.filter((m) => m && m.value).map((m) => ({ id: String(m.value), name: String(m.displayName || m.value), description: m.description ? String(m.description) : undefined }));
-          send(tabId, { type: 'session', models: { current: null, available } });
+          const available = body.models.filter((m) => m && m.value).map((m) => ({
+            id: String(m.value), name: String(m.displayName || m.value), description: m.description ? String(m.description) : undefined,
+            ...(m.resolvedModel ? { resolved: String(m.resolvedModel) } : {}),
+            ...(Array.isArray(m.supportedEffortLevels) && m.supportedEffortLevels.length ? { efforts: m.supportedEffortLevels.map(String) } : {}),
+          }));
+          const extra = typeof usedModels === 'function' ? usedModels(command, available) : [];
+          send(tabId, { type: 'session', models: { current: null, available: available.concat(extra) } });
+          control(s, { subtype: 'get_settings' }).then((r) => {
+            const effort = r && r.subtype === 'success' && r.response && r.response.applied && r.response.applied.effort;
+            if (effort && !s.exited) send(tabId, { type: 'session', effort: String(effort) });
+          });
         }
         const waiter = s.ctlWaiters && s.ctlWaiters.get(rid);
         if (waiter) { s.ctlWaiters.delete(rid); waiter(ev.response); }
@@ -434,7 +444,10 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       // result event is skipped on purpose; its usage is the turn total summed
       // across every internal tool-use call, which overshoots the window. Same
       // used = prompt + cache figure the status panel reads from the transcript.
-      if (ev && ev.message && typeof ev.message.model === 'string' && ev.message.model && ev.message.model !== '<synthetic>') s.model = ev.message.model;
+      if (ev && ev.message && typeof ev.message.model === 'string' && ev.message.model && ev.message.model !== '<synthetic>') {
+        if (s.model !== ev.message.model && typeof onModelUsed === 'function') onModelUsed(command, ev.message.model);
+        s.model = ev.message.model;
+      }
       const cu = ev && ev.message && ev.message.usage;
       if (cu) {
         const used = (cu.input_tokens || 0) + (cu.cache_creation_input_tokens || 0) + (cu.cache_read_input_tokens || 0);
@@ -450,6 +463,8 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
         }
         if (ne.type === 'turn_end') {
           s.turnOpen = false;
+          if (s.interrupted) { ne.stopReason = 'cancelled'; ne.isError = false; ne.text = undefined; }
+          s.interrupted = false;
           if (Number.isFinite(ne.costUsd) && ne.costUsd >= 0) {
             const total = ne.costUsd;
             ne.costUsd = reportedCost === null ? undefined : Math.max(0, total - reportedCost);
@@ -555,8 +570,10 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       s.turnOpen = true;
       // A model picked since the last turn rides on this one and holds from then on.
       const model = s.codexModel;
+      const effort = s.codexEffort;
       s.codexModel = null;
-      s.acp.request('turn/start', Object.assign({ threadId: s.sessionId, input: codexInput(wire, pics) }, model ? { model } : {}))
+      s.codexEffort = null;
+      s.acp.request('turn/start', Object.assign({ threadId: s.sessionId, input: codexInput(wire, pics) }, model ? { model } : {}, effort ? { effort } : {}))
         .then((res) => { if (res && res.turn && s.turnOpen) codexTurn(s, res.turn.id); })
         .catch((e) => {
           s.turnOpen = false;
@@ -624,6 +641,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       else if (s.turnOpen) s.cancelWanted = true;
       return { ok: true };
     }
+    s.interrupted = s.turnOpen;
     return { ok: writeLine(s, encodeInterrupt('i' + Date.now().toString(36))) };
   }
 
@@ -660,6 +678,34 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     return { ok: true };
   }
 
+  // Sends one request on claude's control channel. Resolves null with no answer.
+  function control(s, request) {
+    return new Promise((resolve) => {
+      const rid = 'ctl-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+      const timer = setTimeout(() => { if (s.ctlWaiters) s.ctlWaiters.delete(rid); resolve(null); }, typeof controlTimeoutMs === 'number' ? controlTimeoutMs : 10000);
+      if (timer.unref) timer.unref();
+      if (!s.ctlWaiters) s.ctlWaiters = new Map();
+      s.ctlWaiters.set(rid, (resp) => { clearTimeout(timer); resolve(resp); });
+      if (!writeLine(s, { type: 'control_request', request_id: rid, request })) { clearTimeout(timer); s.ctlWaiters.delete(rid); resolve(null); }
+    });
+  }
+
+  // setEffort changes how hard the model thinks, from the next message on.
+  // Only levels the CLI listed for its models are accepted.
+  async function setEffort({ tabId, effort } = {}) {
+    const s = sessions.get(tabId);
+    const level = String(effort || '').trim();
+    if (!s || s.exited) return { ok: false, error: 'no chat session' };
+    if (!(s.models || []).some((m) => Array.isArray(m.efforts) && m.efforts.includes(level))) return { ok: false, error: 'this CLI does not offer that effort level' };
+    if (s.transport === 'codex') s.codexEffort = level;
+    else {
+      const res = await control(s, { subtype: 'apply_flag_settings', settings: { effortLevel: level } });
+      if (!res || res.subtype !== 'success') return { ok: false, error: String((res && res.error) || 'the CLI did not answer') };
+    }
+    send(tabId, { type: 'session', effort: level });
+    return { ok: true, effort: level };
+  }
+
   // setModel switches the model the tab talks to. ACP agents take it live
   // (session/set_model); claude has no such call, so its child is restarted
   // with --model and --resume on the same session, which keeps the
@@ -682,14 +728,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     }
     // claude takes set_model on its control channel and applies it from the
     // next turn; a CLI that does not answer is restarted under the model below.
-    const live = await new Promise((resolve) => {
-      const rid = 'sm-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
-      const timer = setTimeout(() => { if (s.ctlWaiters) s.ctlWaiters.delete(rid); resolve(null); }, typeof controlTimeoutMs === 'number' ? controlTimeoutMs : 10000);
-      if (timer.unref) timer.unref();
-      if (!s.ctlWaiters) s.ctlWaiters = new Map();
-      s.ctlWaiters.set(rid, (resp) => { clearTimeout(timer); resolve(resp); });
-      if (!writeLine(s, { type: 'control_request', request_id: rid, request: { subtype: 'set_model', model: id } })) { clearTimeout(timer); s.ctlWaiters.delete(rid); resolve(null); }
-    });
+    const live = await control(s, { subtype: 'set_model', model: id });
     if (live && live.subtype === 'success') {
       const applied = String((live.response && live.response.model) || id);
       send(tabId, { type: 'session', model: String(modelName || applied) });
@@ -756,7 +795,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
 
   function info(tabId) {
     const s = sessions.get(tabId);
-    return s ? { transport: s.transport, sessionId: s.sessionId, pid: s.child && s.child.pid, turnOpen: s.turnOpen } : null;
+    return s ? { transport: s.transport, sessionId: s.sessionId, cwd: s.cwd, pid: s.child && s.child.pid, turnOpen: s.turnOpen } : null;
   }
 
   // list describes every live chat child with its replay log, for a reloaded
@@ -774,7 +813,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     return out;
   }
 
-  return { start, prompt, compact, local, cancel, permission, allowAll, setModel, stop, stopAll, info, list, size: () => sessions.size };
+  return { start, prompt, compact, local, cancel, permission, allowAll, setModel, setEffort, stop, stopAll, info, list, size: () => sessions.size };
 }
 
 module.exports = { createChatRuntime };

@@ -132,6 +132,7 @@ contextBridge.exposeInMainWorld('husk', {
     allowAll: (opts) => ipcRenderer.invoke('chat:allowAll', opts || {}),
     // { tabId, modelId, modelName } -> { ok, transport, model, restarted?, error? }
     setModel: (opts) => ipcRenderer.invoke('chat:setModel', opts || {}),
+    setEffort: (opts) => ipcRenderer.invoke('chat:setEffort', opts || {}),
     // { tabId } -> { ok }
     stop: (opts) => ipcRenderer.invoke('chat:stop', opts || {}),
     // cb(tabId, event) for every normalized chat event.
@@ -280,6 +281,7 @@ contextBridge.exposeInMainWorld('husk', {
   },
   fs: {
     open: (p) => ipcRenderer.invoke('fs:open', p),
+    openFromChat: (opts) => ipcRenderer.invoke('fs:openFromChat', opts || {}),
     dropFile: (payload) => ipcRenderer.invoke('fs:dropFile', payload),
     listDir: (dir, showHidden) => ipcRenderer.invoke('fs:listDir', { dir, showHidden }),
     home: () => ipcRenderer.invoke('fs:home'),

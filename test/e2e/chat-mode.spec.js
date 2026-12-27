@@ -838,7 +838,7 @@ test('the model chip opens a picker from the agent list, picking one switches it
   // /model <id> is the keyboard route.
   await pane.locator('.chat-input').fill('/model fake-1');
   await pane.locator('.chat-input').press('Enter');
-  await expect(pane.locator('.chat-model-btn')).toHaveText('fake-1');
+  await expect(pane.locator('.chat-model-btn')).toHaveText('Fake 1');
   await expect(pane.locator('.chat-item-user:not(.is-queued)')).toHaveCount(1);
   // An id outside the list goes through the custom row.
   await pane.locator('.chat-model-btn').click();
