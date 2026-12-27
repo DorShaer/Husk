@@ -404,6 +404,8 @@ const DEFAULT_CONFIG = {
   // The user's UI zoom level (Ctrl/Cmd +/-). null = the default (BASE_ZOOM).
   // See src/lib/ui-zoom.js.
   uiZoom: null,
+  // CLI commands the user chose not to see: left out of menus and session lists.
+  hiddenClis: [],
 };
 
 // The theme an install shows when its config file carries no `theme` key, so it
@@ -10518,12 +10520,14 @@ async function listAllSessions(opts) {
   await sessionFacts.load();
   const primary = await listAgentSessions(opts);
   const decorate = (r, name) => (r.sessions || []).map((s) => placeSession(s, name));
+  const hiddenClis = new Set(Array.isArray(config.hiddenClis) ? config.hiddenClis : []);
   if (opts.selectedOnly === true) {
-    return { ...primary, currentRealCwd: realSessionPath(activePtyCwd), sessions: decorate(primary, primary.agent) };
+    return { ...primary, currentRealCwd: realSessionPath(activePtyCwd), sessions: hiddenClis.has(primary.agent) ? [] : decorate(primary, primary.agent) };
   }
   const sessions = [];
   let hidden = 0;
   for (const name of SESSION_LIST_AGENTS) {
+    if (hiddenClis.has(name)) continue;
     let r = null;
     try { r = name === primary.agent ? primary : await listAgentSessions({ agent: name }); } catch (_) { continue; }
     hidden += Number(r.hiddenAutopilotSessions || 0);

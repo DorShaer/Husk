@@ -15183,6 +15183,8 @@ async function paintDefaultChatCli() {
   const select = $('#pref-default-cli');
   let agents = [];
   try { agents = ((await window.husk.agents.detect()).agents || []).filter((agent) => agent.available); } catch (_) {}
+  paintCliVisibility(agents);
+  agents = agents.filter((agent) => !cliHidden(agent.command));
   const current = cfg.agentCommand || 'claude';
   select.replaceChildren();
   if (!agents.some((agent) => agent.command === current)) agents.unshift({ command: current, label: current });
@@ -15194,10 +15196,41 @@ async function paintDefaultChatCli() {
   }
   select.value = current;
 }
+// One switch per installed CLI. The default chat CLI cannot be hidden.
+function paintCliVisibility(agents) {
+  const list = $('#pref-cli-visibility');
+  if (!list) return;
+  const def = String(cfg.agentCommand || 'claude').trim().split(/\s+/)[0];
+  list.replaceChildren(...agents.map((agent) => {
+    const row = csEl('label', 'pref-row');
+    const text = csEl('span', 'pref-row-text');
+    text.append(csEl('span', 'pref-label', agent.label || agent.command),
+      csEl('span', 'pref-desc', agent.command === def ? 'Your default chat CLI. Pick another default to hide it.' : 'Show its chats, sessions and menu entries.'));
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.dataset.cli = agent.command;
+    box.checked = !cliHidden(agent.command);
+    box.disabled = agent.command === def && box.checked;
+    box.addEventListener('change', async () => {
+      const hidden = new Set(Array.isArray(cfg.hiddenClis) ? cfg.hiddenClis : []);
+      if (box.checked) hidden.delete(agent.command); else hidden.add(agent.command);
+      cfg = await window.husk.config.set({ hiddenClis: [...hidden] });
+      sessionsFetchInvalidate();
+      await refreshAgentMenu();
+      paintDefaultChatCli();
+      refreshRecentList();
+      if (currentPage === 'sessions') sxLoad();
+      prefsSaved();
+    });
+    row.append(text, box);
+    return row;
+  }));
+}
 $('#pref-default-cli').addEventListener('change', async (e) => {
   const command = e.target.value;
   if (!command) return;
   cfg = await window.husk.config.set({ agentCommand: command });
+  window.husk.agents.detect().then((r) => paintCliVisibility((r.agents || []).filter((a) => a.available))).catch(() => {});
   prefsSaved();
 });
 function bindPrefs() {
@@ -17538,7 +17571,11 @@ async function refreshAgentMenu() {
   // detect() returns { agents, tools, platform } as of v0.3. Also support
   // the older bare-array shape so a renderer running against an older main
   // (e.g. partial upgrade) still works.
-  agentsCache = Array.isArray(r) ? r : (r && Array.isArray(r.agents) ? r.agents : []);
+  agentsCache = (Array.isArray(r) ? r : (r && Array.isArray(r.agents) ? r.agents : [])).filter((a) => !cliHidden(a && a.command));
+}
+// A CLI the user hid in Preferences stays out of every menu and list.
+function cliHidden(command) {
+  return !!(cfg && Array.isArray(cfg.hiddenClis) && cfg.hiddenClis.includes(command));
 }
 // The zoom level is applied immediately in the keydown handler; the toast and
 // the terminal refit are debounced so a rapid burst settles to one fit (and

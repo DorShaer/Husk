@@ -228,7 +228,8 @@
     },
     "prefs": {
       "specs": [
-        "prefs-custom-command.spec.js"
+        "prefs-custom-command.spec.js",
+        "hide-cli.spec.js"
       ],
       "tokens": [
         "pref",
