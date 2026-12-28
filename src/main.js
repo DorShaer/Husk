@@ -2463,7 +2463,7 @@ ipcMain.handle('chat:stop', async (_e, { tabId } = {}) => {
 
 const Autopilot = require('./lib/autonomy');
 const AgentOneShot = require('./lib/agent-oneshot');
-const { withAutopilotArgs } = require('./lib/autopilot-args');
+const { withAutopilotArgs, runsUnasked } = require('./lib/autopilot-args');
 const AutopilotStatus = require('./lib/autopilot-status');
 const AutopilotQuestion = require('./lib/autopilot-question');
 const { applyWorkerChangesToIntegrator, applyWorkersWhenIntegratorEmpty } = require('./lib/autopilot-integrate');
@@ -13512,7 +13512,6 @@ function handBack(key, at) {
   previewHeld.delete(key);
   previewEmit(key, { type: 'held', on: false });
 }
-const RUNS_ALL = /--(?:dangerously-[\w-]+|yolo|allow-all(?:-tools)?|trust-all-tools|full-auto)\b|bypassPermissions|danger-full-access/;
 
 const OFF = { error: 'The user has turned the browser off for agents in Husk. They can turn it on in Preferences.' };
 const SETUP = 'The isolated browser is not set up yet. The user now sees how to set it up beside this chat. Ask them to finish that, then try again.';
@@ -13572,11 +13571,12 @@ async function agentOpens(key, args) {
   const web = !previewUrl(url);
   if (web && holdsSecret(url)) return { error: 'That address carries what looks like a key or token, so it was not opened.' };
   // A chat whose commands run unasked is told so before its first web page.
-  const loose = web && RUNS_ALL.test(command || '') && browserPolicy.first(key, 'loose');
+  const loose = web && runsUnasked(command) && !browserPolicy.told(key);
   let chosen = browserPolicy.named(key, url, file ? path.basename(file) : '');
   if (loose || browserPolicy.open(key, url, file ? path.basename(file) : '') === 'ask') {
     const refused = await askOpen(key, url, file, loose ? 'This chat runs commands without asking. Text on a web page can influence what it runs.' : '');
     if (refused) return { error: refused };
+    if (loose) browserPolicy.tell(key);
     chosen = true;
   }
   if (pausedFor(key, 'open')) return { error: pausedFor(key, 'open') };
@@ -13614,6 +13614,9 @@ async function agentLooks(key, args) {
       browserPolicy.allow(key, `https://${host}/`, answer);
       return agentLooks(key, args);
     }
+  } else if (browserPolicy.readLocal(key, previewUrl(seen.url)) === 'ask') {
+    const refused = await askOpen(key, previewUrl(seen.url), '');
+    return refused ? { error: refused } : agentLooks(key, args);
   }
   // What a web page says has now reached the agent, so its commands ask again.
   if (browserPolicy.mode() === 'never') return OFF;

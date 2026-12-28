@@ -114,9 +114,9 @@ function programs(command) {
 const startsServer = (command) => programs(command).some((name) => RUNNER.test(name) || RUNNER.test(name.split('/').pop()));
 
 function createBrowserPolicy({ mode = () => 'auto' } = {}) {
-  const chats = new Map(); // key -> { said, yes: Set, own: Set, any, read, done: Set }
+  const chats = new Map(); // key -> { said, yes: Set, own: Set, any, read, told }
   const chat = (key) => {
-    if (!chats.has(key)) chats.set(key, { said: '', yes: new Set(), own: new Set(), any: false, read: false, done: new Set() });
+    if (!chats.has(key)) chats.set(key, { said: '', yes: new Set(), own: new Set(), any: false, read: false, told: false });
     return chats.get(key);
   };
   const current = () => (MODES.includes(mode()) ? mode() : 'auto');
@@ -179,8 +179,11 @@ function createBrowserPolicy({ mode = () => 'auto' } = {}) {
     },
     // A website only, for an address that comes from the isolated browser.
     allowSite(key, url) { const host = pageHost(url); if (host) chat(key).yes.add(bare(host)); },
-    // True the first time a chat reaches a point, and only then.
-    first(key, point) { const { done } = chat(key); return !done.has(point) && !!done.add(point); },
+    // Reading a page on this computer, which may have led on to another app here.
+    readLocal(key, url) { const c = chat(key); return !url || !c.read || c.own.has(place(url)) || c.yes.has(place(url)) || names(c.said, url) ? 'yes' : 'ask'; },
+    // Whether the user agreed to websites in a chat whose commands run unasked.
+    told: (key) => chat(key).told,
+    tell(key) { chat(key).told = true; },
     drop(key) { chats.delete(key); },
   };
 }

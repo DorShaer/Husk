@@ -63,7 +63,6 @@ test('what opens by itself, what asks and what is refused', () => {
   assert.equal(p.open('a', long), 'ask');
   p.said('c', `open ${long}`);
   assert.equal(p.open('c', long), 'yes');
-  assert.deepEqual([p.first('a', 'read'), p.first('a', 'read'), p.first('b', 'read')], [true, false, true]);
   // An answer covers that site in that chat only.
   p.allow('a', 'https://www.other.org/');
   assert.equal(p.open('a', 'https://other.org/z'), 'yes');
@@ -150,4 +149,22 @@ test('where an address leads by itself is covered only for a front page or an ad
   const p = createBrowserPolicy();
   p.said('a', 'open https://t.example/AbC and google');
   for (const [url, yes] of [['https://t.example/AbC', true], ['https://t.example/', true], ['https://google.com/', true], ['https://t.example/Ab', false], ['https://t.example/other', false], ['https://www.google.com/url?q=https://x.example/', false]]) assert.equal(p.follows('a', url), yes, url);
+});
+
+test('a page here that leads to another app here is read once the chat has read no website, or with a yes', () => {
+  const p = createBrowserPolicy();
+  assert.equal(p.readLocal('k', 'http://localhost:4000/'), 'yes');
+  p.own('k', 'http://localhost:3000/');
+  p.readSite('k');
+  assert.equal(p.readLocal('k', 'http://localhost:3000/x'), 'yes');
+  assert.equal(p.readLocal('k', 'http://localhost:4000/'), 'ask');
+  p.allow('k', 'http://localhost:4000/');
+  assert.equal(p.readLocal('k', 'http://localhost:4000/'), 'yes');
+});
+
+test('agreeing to websites in a chat that runs unasked is noted only once said', () => {
+  const p = createBrowserPolicy();
+  assert.equal(p.told('k'), false);
+  p.tell('k');
+  assert.deepEqual([p.told('k'), p.told('other')], [true, false]);
 });

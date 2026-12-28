@@ -32,7 +32,19 @@ function withAutopilotArgs(agentCommand, args = []) {
   return out;
 }
 
+// Whether a CLI is started so that it runs its commands without asking.
+const ALWAYS = /^--(?:dangerously-[\w-]+|yolo|allow-all(?:-tools)?|trust-all-tools|full-auto|yes-always|yes)$/;
+const BY_VALUE = { '--permission-mode': ['bypasspermissions'], '--approval-mode': ['yolo', 'never'], '--ask-for-approval': ['never'], '-a': ['never'], '--sandbox': ['danger-full-access'], '-s': ['danger-full-access'] };
+function runsUnasked(command) {
+  const words = String(command || '').trim().split(/\s+/).map((w) => w.replace(/["']/g, ''));
+  return words.slice(1).some((word, i) => {
+    const [flag, value = words[i + 2] || ''] = word.split('=');
+    return ALWAYS.test(flag) || flag === '-y' || (BY_VALUE[flag] || []).includes(value.toLowerCase()) || (flag === 'approval_policy' && value === 'never');
+  });
+}
+
 module.exports = {
+  runsUnasked,
   hasFlag,
   withAutopilotArgs,
 };
