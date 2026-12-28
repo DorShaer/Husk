@@ -19,6 +19,7 @@ const FRAME_MAX = 1024 * 1024;
 const MESSAGE_MAX = 32 * 1024 * 1024;
 const BEHIND_MAX = 32 * 1024 * 1024; // written to the container and not read by it yet
 const CONNECT_MS = 20000;
+const ADDRESS_MS = 1500; // for each address of a site, before its next one is tried
 
 const frame = (type, n, data = Buffer.alloc(0), size = data.length) => { const h = Buffer.allocUnsafe(HEAD); h.write(type, 0, 'latin1'); h.writeUInt32BE(n, 1); h.writeUInt32BE(size, 5); return data.length ? Buffer.concat([h, data]) : h; };
 
@@ -72,7 +73,7 @@ function openLine({ run, stub = 0, onMessage, onClose, start = spawn }) {
     const name = String(host).replace(/^\[|\]$/g, '');
     if (stub) return name.startsWith('nosuch.') ? { lookup: (_h, _o, done) => done(Object.assign(new Error('x'), { code: 'ENOTFOUND' })), host: name, port } : { host: '127.0.0.1', port: stub };
     if (net.isIP(name) && !outside(name)) return null;
-    return { host: name, port, lookup: publicLookup };
+    return { host: name, port, lookup: publicLookup, autoSelectFamilyAttemptTimeout: ADDRESS_MS };
   };
   const miss = (host, err) => { missed.set(host, (err && err.code) || ''); if (missed.size > 200) missed.delete(missed.keys().next().value); };
   const proxy = http.createServer({ requestTimeout: 0, headersTimeout: 60000 }, (req, res) => {
