@@ -13,7 +13,7 @@ const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$/;
 const MAX_BYTES = 2 * 1024 * 1024;
 const OUTPUT_KEEP = 2000;
 // State events repeat often and carry nothing a transcript reader needs.
-const SKIP = new Set(['session', 'commands', 'usage', 'billing', 'mode', 'title', 'allow_all', 'thought', 'turn_start']);
+const SKIP = new Set(['session', 'commands', 'usage', 'billing', 'mode', 'title', 'allow_all', 'thought', 'turn_start', 'job', 'jobs']);
 
 function validId(id) { return typeof id === 'string' && ID_RE.test(id); }
 

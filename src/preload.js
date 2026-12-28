@@ -130,6 +130,9 @@ contextBridge.exposeInMainWorld('husk', {
     // { tabId, requestId, optionId } -> { ok }
     permission: (opts) => ipcRenderer.invoke('chat:permission', opts || {}),
     allowAll: (opts) => ipcRenderer.invoke('chat:allowAll', opts || {}),
+    // Work beside the reply. { tabId, id } -> { ok, error? } and { ok, text, cut, error? }
+    stopJob: (opts) => ipcRenderer.invoke('chat:stopJob', opts || {}),
+    jobOutput: (opts) => ipcRenderer.invoke('chat:jobOutput', opts || {}),
     // { tabId, modelId, modelName } -> { ok, transport, model, restarted?, error? }
     setModel: (opts) => ipcRenderer.invoke('chat:setModel', opts || {}),
     setEffort: (opts) => ipcRenderer.invoke('chat:setEffort', opts || {}),
@@ -322,6 +325,41 @@ contextBridge.exposeInMainWorld('husk', {
     watch: (root) => ipcRenderer.invoke('git:watch', { root }),
     unwatch: (root) => ipcRenderer.invoke('git:unwatch', { root }),
     onChanged: (cb) => ipcRenderer.on('git:changed', (_e, p) => cb(p)),
+  },
+  // The page beside a chat. Keys are tab ids; rects and points are in CSS pixels.
+  preview: {
+    probe: (opts) => ipcRenderer.invoke('preview:probe', opts || {}),
+    options: (opts) => ipcRenderer.invoke('preview:options', opts || {}),
+    run: (opts) => ipcRenderer.invoke('preview:run', opts || {}),
+    site: (opts) => ipcRenderer.invoke('preview:site', opts || {}),
+    address: (opts) => ipcRenderer.invoke('preview:address', opts || {}),
+    web: (opts) => ipcRenderer.invoke('preview:web', opts || {}),
+    current: (key) => ipcRenderer.invoke('preview:current', key),
+    show: (opts) => ipcRenderer.invoke('preview:show', opts || {}),
+    shot: (key) => ipcRenderer.invoke('preview:shot', key),
+    copy: (key) => ipcRenderer.invoke('preview:copy', key),
+    stop: (key) => ipcRenderer.invoke('preview:stop', key),
+    survey: (key) => ipcRenderer.invoke('preview:survey', key),
+    place: (opts) => ipcRenderer.send('preview:place', opts || {}),
+    hide: () => ipcRenderer.send('preview:hide'),
+    drop: (key) => ipcRenderer.send('preview:drop', key),
+    hold: (key, on) => ipcRenderer.send('preview:hold', { key, on }),
+    go: (key, action) => ipcRenderer.send('preview:go', { key, action }),
+    input: (key, event) => ipcRenderer.send('preview:input', { key, event }),
+    size: (key, size) => ipcRenderer.send('preview:size', { ...size, key }),
+    watch: (key, on) => ipcRenderer.send('preview:watch', { key, on }),
+    drawn: (key) => ipcRenderer.send('preview:drawn', key),
+    reply: (key, answer) => ipcRenderer.send('preview:reply', { ...answer, key }),
+    leaveAnyway: (key) => ipcRenderer.send('preview:leaveAnyway', key),
+    embed: (key, host) => ipcRenderer.send('preview:embed', { key, host }),
+    focus: (key) => ipcRenderer.send('preview:focus', key),
+    onEvent: (cb) => ipcRenderer.on('preview:event', (_e, p) => cb(p.key, p.event)),
+  },
+  // The isolated browser websites open in: what it still needs, getting it, removing it.
+  browser: {
+    status: () => ipcRenderer.invoke('browser:status'),
+    prepare: () => ipcRenderer.invoke('browser:prepare'),
+    remove: () => ipcRenderer.invoke('browser:remove'),
   },
   folderChanges: {
     begin: (root) => ipcRenderer.invoke('folderChanges:begin', { root }),

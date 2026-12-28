@@ -139,7 +139,7 @@ test('a turn that changes a file leaves a card that opens its diff, and a failin
         x: 0, y: 0, width: Math.min(1760, size.width - 24), height: Math.min(1040, size.height - 48),
       }), display);
       await win.evaluate(() => {
-        if (document.body.dataset.status !== 'collapsed') document.getElementById('btn-status-toggle').click();
+        if (document.getElementById('status-panel').offsetParent) document.getElementById('btn-status-toggle').click();
       });
       await win.waitForTimeout(400);
       const captureBounds = await canvas.locator('.cc-chead .cc-btn').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().right));
@@ -328,6 +328,43 @@ test('Fix and Explain submit their prompt to the CLI in Terminal mode', async ()
   }
 });
 
+test('the chat and the panel beside it come first: side panels fold for them, open on top, and come back', async () => {
+  const { homeDir, bin } = makeHome();
+  const { app, win } = await launch(homeDir, bin);
+  const size = (w) => app.evaluate(({ BrowserWindow }, w) => { const b = BrowserWindow.getAllWindows()[0]; b.setMinimumSize(400, 300); b.setContentSize(Math.round(w * b.webContents.getZoomFactor()), 900); }, w);
+  const width = (sel) => win.evaluate((sel) => Math.round(document.querySelector(sel).getBoundingClientRect().width), sel);
+  const config = () => JSON.parse(fs.readFileSync(path.join(homeDir, '.config', 'husk', 'config.json'), 'utf8'));
+  const [sessions, status] = [win.locator('#chat-sessions'), win.locator('#status-panel')];
+  try {
+    await size(1530);
+    if (await win.evaluate(() => document.body.dataset.status) === 'collapsed') await win.locator('#btn-status-toggle').click();
+    for (const side of [sessions, status]) await expect(side).toBeVisible();
+    await win.locator('#btn-canvas').click();
+    for (const side of [sessions, status]) await expect(side).toBeHidden();
+    const [chat, panel] = [await width('.terminal-wrap'), await width('#chat-canvas')];
+    expect(chat).toBeGreaterThan(500);
+    expect(panel).toBeGreaterThan(chat);
+    // Asked for, a side panel lies on top and moves nothing.
+    for (const [button, side] of [['#btn-sessions-col', sessions], ['#btn-status-toggle', status]]) {
+      await win.locator(button).click();
+      await expect(side).toBeVisible();
+      expect([await width('.terminal-wrap'), await width('#chat-canvas')]).toEqual([chat, panel]);
+      await win.keyboard.press('Escape');
+      await expect(side).toBeHidden();
+    }
+    await win.locator('#btn-status-toggle').click();
+    await win.locator('.chat-pane.show .chat-input, .terminal-wrap').first().click({ position: { x: 5, y: 5 } });
+    await expect(status).toBeHidden();
+    // None of it is the user's saved choice.
+    expect(config().statusCollapsed).toBe(false);
+    await win.locator('#btn-canvas').click();
+    for (const side of [sessions, status]) await expect(side).toBeVisible();
+  } finally {
+    await app.close();
+    fs.rmSync(homeDir, { recursive: true, force: true });
+  }
+});
+
 test('the canvas widens from its left edge, keeps the chat floor, and double-click resets it', async () => {
   const { homeDir, bin } = makeHome();
   // Fold the side panel so the stage has room to widen the canvas.
@@ -354,15 +391,15 @@ test('the canvas widens from its left edge, keeps the chat floor, and double-cli
     const wide = await width();
     expect(wide).toBeGreaterThanOrEqual(start + 35);
     expect(wide).toBeLessThanOrEqual(start + 45);
-    await expect.poll(() => config().canvasWidth).toBe(wide);
+    await expect.poll(async () => Math.abs(config().canvasShare * (await stage()) - wide)).toBeLessThan(2);
 
     // However far the edge goes, the chat keeps its floor.
     await drag(-2000);
-    expect(Math.round((await stage()) - (await width()))).toBeGreaterThanOrEqual(319);
+    expect(Math.round((await stage()) - (await width()))).toBeGreaterThanOrEqual(359);
 
     await win.locator('#cc-resize').dblclick();
     await expect.poll(width).toBe(start);
-    await expect.poll(() => config().canvasWidth).toBe(null);
+    await expect.poll(() => config().canvasShare).toBe(null);
   } finally {
     await app.close();
     fs.rmSync(homeDir, { recursive: true, force: true });

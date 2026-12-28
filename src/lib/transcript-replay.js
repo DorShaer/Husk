@@ -24,6 +24,7 @@ const MAX_EVENTS = 4000;
 const MAX_TEXT = 400000;
 
 const { withoutContext } = require('./brain');
+const { labelsIn } = require('./page-marks');
 
 function str(v) { return v === null || v === undefined ? '' : String(v); }
 
@@ -68,6 +69,12 @@ function systemTurnStatus(o, text) {
     return summary ? 'Background task: ' + summary : 'A background task finished.';
   }
   return '';
+}
+
+// The user's words, with a label for each thing they pointed at on a page.
+function userEvent(raw) {
+  const labels = labelsIn(raw);
+  return Object.assign({ type: 'user', text: withoutContext(raw) }, labels.length ? { images: labels.map((label) => ({ label })) } : {});
 }
 
 function blockText(content) {
@@ -124,7 +131,7 @@ function claudeTranscriptToEvents(raw, { includeSidechains = false, unbounded = 
       if (typeof content === 'string') {
         if (!content.trim()) continue;
         endTurn();
-        events.push(Object.assign({ type: 'user', text: withoutContext(content) }, timestampField(o)));
+        events.push(Object.assign(userEvent(content), timestampField(o)));
         turnOpen = true;
         continue;
       }
@@ -145,7 +152,7 @@ function claudeTranscriptToEvents(raw, { includeSidechains = false, unbounded = 
       }
       if (texts.length) {
         endTurn();
-        events.push(Object.assign({ type: 'user', text: withoutContext(texts.map((c) => str(c.text)).join('\n')) }, timestampField(o)));
+        events.push(Object.assign(userEvent(texts.map((c) => str(c.text)).join('\n')), timestampField(o)));
         turnOpen = true;
       }
       continue;
@@ -181,7 +188,7 @@ function copilotEventsToEvents(raw) {
       case 'user.message':
         if (!str(d.content).trim()) break;
         endTurn();
-        events.push(Object.assign({ type: 'user', text: withoutContext(d.content) }, timestampField(o, d)));
+        events.push(Object.assign(userEvent(d.content), timestampField(o, d)));
         turnOpen = true;
         break;
       case 'assistant.turn_start':
@@ -307,10 +314,10 @@ function codexTranscriptToEvents(raw) {
     if (role === 'user') {
       // Codex records its instruction/environment preamble as user messages.
       if (/^\s*<(?:environment_context|permissions instructions|turn_aborted|user_instructions)(?:\s|>)/.test(text) || text.startsWith('# AGENTS.md instructions')) return;
-      text = withoutContext(text);
-      if (!text.trim()) return;
+      const said = userEvent(text);
+      if (!said.text.trim()) return;
       endTurn();
-      events.push(Object.assign({ type: 'user', text }, timestampField(row)));
+      events.push(Object.assign(said, timestampField(row)));
     } else {
       if (!turnOpen) events.push({ type: 'turn_start' });
       events.push(Object.assign({ type: 'text_final', text }, timestampField(row)));

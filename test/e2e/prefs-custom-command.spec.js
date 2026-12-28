@@ -31,7 +31,7 @@ test('settings group CLI defaults with startup and keep connection settings sepa
     const win = await app.firstWindow();
     await win.waitForFunction(() => typeof cfg !== 'undefined' && cfg && document.querySelector('#pref-resume-last'));
     await win.evaluate(() => { document.querySelectorAll('.modal').forEach((m) => { m.hidden = true; }); openPrefs(); });
-    await expect(win.locator('.prefs-nav-item')).toHaveCount(6);
+    await expect(win.locator('.prefs-nav-item')).toHaveCount(7);
     await expect(win.locator('#pref-agent, #pref-agent-pick, #pref-agent-cwd, #pref-scanner-choose, [data-prefs-section="behavior"]')).toHaveCount(0);
     await expect(win.getByRole('heading', { name: 'Make room for your work' })).toBeVisible();
     await expect(win.locator('#pref-default-cli')).toHaveValue('true');

@@ -577,7 +577,7 @@ test('a running autopilot session stays visible when revisiting the tab', async 
   await app.close();
 });
 
-test('Revert is hidden for runs with no snapshot, shown otherwise (review + end modal)', async () => {
+test('Revert is hidden for runs with no snapshot, shown otherwise', async () => {
   const app = await launch();
   const win = await ready(app);
   const r = await win.evaluate(() => {
@@ -592,20 +592,10 @@ test('Revert is hidden for runs with no snapshot, shown otherwise (review + end 
     autopilotReview = false;
     autopilotReviewData = null;
     paintAutopilotBanner();
-
-    // End-of-run modal button.
-    const baseSum = { ok: true, summary: { status: 'ended', haltReason: 'natural' }, eventCount: 0, chain: { valid: true }, diff: [] };
-    openAutopilotEndModal({ ...baseSum, hasSnapshot: false });
-    const endRevertHiddenNoSnap = document.getElementById('aut-end-revert').hidden;
-    openAutopilotEndModal({ ...baseSum, hasSnapshot: true });
-    const endRevertShownWithSnap = !document.getElementById('aut-end-revert').hidden;
-    closeAutopilotEndModal();
-    return { reviewRevertHiddenNoSnap, reviewRevertShownWithSnap, endRevertHiddenNoSnap, endRevertShownWithSnap };
+    return { reviewRevertHiddenNoSnap, reviewRevertShownWithSnap };
   });
   expect(r.reviewRevertHiddenNoSnap).toBe(true);
   expect(r.reviewRevertShownWithSnap).toBe(true);
-  expect(r.endRevertHiddenNoSnap).toBe(true);
-  expect(r.endRevertShownWithSnap).toBe(true);
   await app.close();
 });
 

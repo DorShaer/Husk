@@ -41,6 +41,12 @@
     down: [['path', { d: 'M6 9l6 6 6-6' }]],
     open: [['path', { d: 'M14 4h6v6' }], ['path', { d: 'M20 4l-9 9' }], ['path', { d: 'M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4' }]],
     diff: [['path', { d: 'M12 4v9M7.5 8.5h9M7.5 19h9' }]],
+    mark: [['path', { d: 'M9 4.5H6.5a2 2 0 0 0-2 2V9M15 4.5h2.5a2 2 0 0 1 2 2V9M9 19.5H6.5a2 2 0 0 1-2-2V15M11.5 11.5l8.5 3-3.7 1.8-1.8 3.7z' }]],
+    alert: [['path', { d: 'M12 4.5l8.5 14.5h-17zM12 10v4M12 16.5h.01' }]],
+    globe: [['path', { d: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5' }]],
+    agent: [['circle', { cx: '12', cy: '8', r: '3.5' }], ['path', { d: 'M5 19.5c.8-3.4 3.6-5.5 7-5.5s6.2 2.1 7 5.5' }]],
+    workflow: [['rect', { x: '3', y: '9', width: '6', height: '6', rx: '1.5' }], ['rect', { x: '15', y: '4', width: '6', height: '6', rx: '1.5' }], ['rect', { x: '15', y: '14', width: '6', height: '6', rx: '1.5' }], ['path', { d: 'M9 12h2.5M15 7h-1.5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2H15' }]],
+    eye: [['path', { d: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z' }], ['circle', { cx: '12', cy: '12', r: '2.5' }]],
     pr: [['circle', { cx: '6', cy: '6', r: '2.5' }], ['circle', { cx: '6', cy: '18', r: '2.5' }], ['circle', { cx: '18', cy: '18', r: '2.5' }], ['path', { d: 'M6 8.5v7M18 15.5V10a4 4 0 0 0-4-4h-2' }]],
   };
 
@@ -244,7 +250,7 @@
       case 'plan': try { return JSON.stringify(it.entries || []); } catch (_) { return String(Date.now()); }
       case 'changes': return (Array.isArray(it.files) ? it.files.length : 0) + '|' + it.adds + '|' + it.dels;
       case 'pr': { const c = it.checks || {}; return [it.number, it.title, c.state, c.failed, c.pending, c.total].join('|'); }
-      default: return 'm';
+      default: return it.job ? 'm' + str(it.text) : 'm';
     }
   }
 
@@ -588,13 +594,17 @@
       if (!key) return;
       editingKey = key;
       editNote.hidden = false;
+      // Its pictures and marks come along, as far as this window still has them.
+      const was = (state.items || []).find((it) => it.key === key);
+      pendingImages = ((was && was.images) || []).filter((im) => im.data || im.details).map((im) => ({ ...im, dataUrl: im.data, data: im.data && im.data.slice(im.data.indexOf(',') + 1) }));
+      paintAttachments();
       setInputValue(str(text));
       try { input.focus(); } catch (_) {}
     }
     function cancelEdit(clear) {
       editingKey = null;
       editNote.hidden = true;
-      if (clear) setInputValue('');
+      if (clear) { setInputValue(''); pendingImages = []; paintAttachments(); syncComposer(); }
     }
     editCancel.addEventListener('click', () => cancelEdit(true));
     // Pasted images wait in a strip above the field until the message goes.
@@ -609,6 +619,7 @@
     function paintAttachments() {
       attachStrip.replaceChildren();
       pendingImages.forEach((im, i) => {
+        if (im.label) { attachStrip.appendChild(markChip(im, () => { pendingImages.splice(i, 1); paintAttachments(); syncComposer(); input.focus(); })); return; }
         const th = el('div', 'chat-attach-thumb');
         const img = document.createElement('img');
         img.src = im.dataUrl; img.alt = 'Pasted image ' + (i + 1);
@@ -627,6 +638,26 @@
         chip.appendChild(remove); attachStrip.appendChild(chip);
       }
       attachStrip.hidden = !pendingImages.length && !pendingText;
+    }
+    // Something the user pointed at in the browser: a close-up and its name.
+    function markChip(im, remove) {
+      const chip = el('span', 'chat-mark');
+      const face = el('button', 'chat-mark-face');
+      face.type = 'button';
+      if (im.thumb) { const img = document.createElement('img'); img.src = im.thumb; img.alt = ''; face.appendChild(img); }
+      else face.appendChild(icon(im.kind === 'alert' ? 'alert' : 'mark'));
+      face.appendChild(el('span', 'chat-mark-name', im.label));
+      const full = im.dataUrl || (str(im.data).startsWith('data:') ? im.data : '');
+      if (full) { face.title = 'See the whole picture'; face.addEventListener('click', () => openImageLightbox(full)); } else face.disabled = true;
+      chip.appendChild(face);
+      if (remove) {
+        const x = el('button', 'chat-mark-x');
+        x.type = 'button'; x.title = 'Remove'; x.setAttribute('aria-label', `Remove ${im.label}`);
+        x.appendChild(icon('cross'));
+        x.addEventListener('click', remove);
+        chip.appendChild(x);
+      }
+      return chip;
     }
     function addImageFile(file) {
       if (!file || !/^image\//.test(file.type)) return false;
@@ -684,6 +715,13 @@
     holdBar.setAttribute('role', 'status');
     holdBar.hidden = true;
     dock.insertBefore(holdBar, form);
+
+    const jobs = window.HuskChatJobs.create({
+      tabId, el, icon, fmtTokens,
+      openAgent: (id) => { if (typeof o.onOpenAgent === 'function') o.onOpenAgent(id); },
+      leave: () => input.focus(),
+    });
+    dock.insertBefore(jobs.el, form);
 
     function clockAt(ms) {
       const d = new Date(ms);
@@ -887,7 +925,7 @@
 
     function syncComposer() {
       const busy = running || starting || exited;
-      send.disabled = busy || (!input.value.trim() && !pendingImages.length && !pendingText);
+      send.disabled = busy || (!input.value.trim() && !pendingImages.some((im) => !im.label) && !pendingText);
       send.hidden = running || exited;
       stop.hidden = !running;
       restart.hidden = !exited || typeof o.onRestart !== 'function';
@@ -897,7 +935,8 @@
         : starting ? `Starting ${agentName}...`
           : hold ? `Message ${agentName}  (Enter queues it until the limit resets)`
           : running ? (queued.length ? 'Your message is in queue. Press Enter again to send it now' : `Message ${agentName}  (Enter queues it for after this reply)`)
-            : `Message ${agentName}  (Enter to send, Shift+Enter for a new line)`;
+            : pendingImages.some((im) => im.label) ? 'Say what should change'
+              : `Message ${agentName}  (Enter to send, Shift+Enter for a new line)`;
     }
 
     // A command the agent does not offer over the wire, unless it is one that
@@ -1100,7 +1139,7 @@
     function doSend(textArg, imagesArg, atArg, fromQueue) {
       const text = str(textArg === undefined ? pendingText + input.value : textArg).replace(/\s+$/, '').replace(/^\s*\n/, '');
       const images = imagesArg !== undefined ? (imagesArg || []) : (textArg === undefined ? pendingImages.slice() : []);
-      if ((!text.trim() && !images.length) || exited || destroyed) return false;
+      if ((!text.trim() && !images.some((im) => !im.label)) || exited || destroyed) return false;
       // /model is Husk's own: the CLI's TUI command does nothing over the wire.
       const mm = /^\/model(?:\s+(\S+))?\s*$/.exec(text);
       if (mm && textArg === undefined) {
@@ -1182,7 +1221,7 @@
       }
       if (textArg === undefined) { input.value = ''; autogrow(); closeAc(); pendingImages = []; pendingText = ''; paintAttachments(); }
       lastSent = { text, images, at: sentAt, fromQueue: !!fromQueue };
-      apply({ type: 'user', text, at: sentAt, images: images.map((im) => ({ mimeType: im.mimeType, data: im.dataUrl })) });
+      apply({ type: 'user', text, at: sentAt, images: images.map((im) => ({ mimeType: im.mimeType, data: im.dataUrl, label: im.label, thumb: im.thumb, details: im.details, kind: im.kind })) });
       forceScroll = true;
       // Running flips now rather than on the next frame, so a second Enter in
       // the same frame cannot send twice.
@@ -1195,7 +1234,7 @@
         .then(() => {
           if (sendingSequence !== promptSequence || destroyed || exited) return { ok: true };
           preparingPrompt = false;
-          return api.prompt({ tabId, text, at: sentAt, images: images.map((im) => ({ mimeType: im.mimeType, data: im.data })) });
+          return api.prompt({ tabId, text, at: sentAt, images: images.map((im) => ({ mimeType: im.mimeType, data: im.data, label: im.label, details: im.details })) });
         })
         .then((res) => { if (res && res.ok === false) apply({ type: 'error', text: res.error || 'The agent did not take that message.' }); })
         .catch((err) => apply({ type: 'error', text: (err && err.message) || 'The agent did not take that message.' }));
@@ -1426,6 +1465,7 @@
     function imageRow(images) {
       const wrap = el('div', 'chat-bubble-images');
       for (const im of images) {
+        if (im && im.label) { wrap.appendChild(markChip(im)); continue; }
         if (im && im.dataUrl) { const img = document.createElement('img'); img.src = im.dataUrl; img.alt = 'Attached image'; makeViewable(img); wrap.appendChild(img); }
         else if (im && typeof im.data === 'string' && im.data.startsWith('data:')) { const img = document.createElement('img'); img.src = im.data; img.alt = 'Attached image'; makeViewable(img); wrap.appendChild(img); }
         else wrap.appendChild(el('span', 'chat-bubble-image-tile', str(im && im.mimeType ? im.mimeType.replace('image/', '') : 'image')));
@@ -1772,9 +1812,10 @@
           const asking = str(it.title) === 'AskUserQuestion' && Array.isArray(it.input?.questions);
           const live = !it.decision && pending.indexOf(it.requestId) !== -1;
           card.classList.toggle('is-resolved', !live);
+          card.classList.toggle('is-site', !!it.site && live);
           if (!live) {
             const line = el('div', 'chat-perm-line');
-            line.appendChild(icon('shield', 'chat-perm-icon'));
+            line.appendChild(icon(it.site ? 'globe' : 'shield', 'chat-perm-icon'));
             line.appendChild(el('span', 'chat-perm-tool', asking ? 'Question' : str(it.title)));
             if (it.detail) line.appendChild(el('span', 'chat-perm-detail-inline', str(it.detail)));
             const verdict = it.decision ? (asking ? (it.decision === 'allow' ? 'Answered' : 'Dismissed') : decisionLabel(it)) : 'Expired: agent restarted';
@@ -1784,6 +1825,7 @@
             card.appendChild(line);
             return;
           }
+          if (it.site) { paintSite(card, it); if (!wired) { wired = true; forceScroll = true; } return; }
           const head = el('div', 'chat-perm-head');
           head.appendChild(el('span', 'chat-pill chat-pill-time', created));
           const pill = el('span', 'chat-pill chat-pill-status', asking ? 'Waiting for your answer' : 'Waiting for approval');
@@ -1905,6 +1947,46 @@
           if (!wired) { wired = true; forceScroll = true; }
         },
       };
+    }
+
+    // Husk's own question about a page: who asks, for what, and where. Words of the
+    // page's own stand apart, under their own heading.
+    function paintSite(card, it) {
+      const s = it.site;
+      const who = agentName.charAt(0).toUpperCase() + agentName.slice(1);
+      const wants = {
+        open: `${who} wants to open`, read: `The page moved on. ${who} wants to read`, use: `${who} wants to click and type on`,
+        do: `${who} wants to ${str(it.title).charAt(0).toLowerCase()}${str(it.title).slice(1)} on`,
+      };
+      const words = el('div', 'chat-site-words');
+      words.appendChild(el('div', 'chat-site-ask', wants[s.what] || wants.use));
+      words.appendChild(el('div', 'chat-site-name', str(s.name)));
+      card.appendChild(words);
+      const plain = str(s.url).replace(/^https?:\/\//, '').replace(/\/$/, '');
+      if (plain !== str(s.name) && (s.what === 'open' || s.what === 'read')) card.appendChild(el('div', 'chat-site-url', str(s.url)));
+      if (s.says) { const said = el('div', 'chat-site-says'); said.appendChild(el('span', '', 'The page calls it')); said.appendChild(el('q', '', str(s.says))); card.appendChild(said); }
+      if (s.what === 'open' && s.web) card.appendChild(el('div', 'chat-site-note', str(s.note) || 'It opens in an isolated browser, away from your files and network.'));
+      const actions = el('div', 'chat-perm-actions');
+      const all = [];
+      const answer = (opt, cls) => {
+        const b = el('button', cls, str(opt.name));
+        b.type = 'button';
+        // A click already on its way when the card appears does not answer it.
+        b.disabled = true;
+        b.addEventListener('click', () => {
+          for (const other of all) other.disabled = true;
+          api.permission({ tabId, requestId: it.requestId, optionId: opt.optionId }).catch(() => {});
+          apply({ type: 'permission_resolved', requestId: it.requestId, optionId: opt.optionId });
+        });
+        all.push(b);
+        return b;
+      };
+      const options = it.options || [];
+      const wide = options.find((o) => o.kind === 'allow_always');
+      for (const opt of options) if (opt !== wide) actions.appendChild(answer(opt, opt.kind === 'allow_once' ? 'btn-primary chat-perm-btn' : 'ghost-btn chat-perm-btn'));
+      if (wide) actions.appendChild(answer(wide, 'chat-site-wide'));
+      setTimeout(() => { for (const b of all) b.disabled = false; }, 400);
+      card.appendChild(actions);
     }
 
     const PLAN_MARK = { completed: '✓', in_progress: '◐', pending: '○' };
@@ -2080,6 +2162,7 @@
             if (it.isError && it.text) row.appendChild(el('div', 'chat-meta-error', str(it.text)));
             return;
           }
+          if (it.job) row.appendChild(icon({ error: 'cross', stopped: 'stop' }[it.job] || 'check', `chat-job-mark is-${it.job}`));
           row.appendChild(el('span', it.isError ? 'chat-meta-error' : 'chat-meta-line', str(it.text)));
         },
       };
@@ -2118,9 +2201,16 @@
     let lastScrollTop = 0;
     let restoreScrollPending = false;
     let restoreScrollTop = 0;
-    let pinning = false;
-    function toBottom() { pinning = true; scroller.scrollTop = scroller.scrollHeight; requestAnimationFrame(() => { pinning = false; }); }
-    scroller.addEventListener('scroll', () => { if (!restoreScrollPending && scroller.clientHeight > 0) { lastScrollTop = scroller.scrollTop; if (!pinning) { pinned = nearBottom(); syncJump(); } } });
+    // Where the thread was last put by itself. Up from there, in a box of the same
+    // size, is the reader's own scroll; anything else that moves it is layout.
+    let put = { top: 0, box: '' };
+    const boxOf = () => `${scroller.clientWidth}x${scroller.clientHeight}`;
+    function toBottom() { scroller.scrollTop = scroller.scrollHeight; put = { top: scroller.scrollTop, box: boxOf() }; }
+    function noticeReader() {
+      if (nearBottom()) pinned = true;
+      else if (boxOf() === put.box && scroller.scrollTop < put.top - 1) pinned = false;
+    }
+    scroller.addEventListener('scroll', () => { if (restoreScrollPending || scroller.clientHeight <= 0) return; lastScrollTop = scroller.scrollTop; noticeReader(); syncJump(); });
     let resizeObserver = null;
     if (typeof ResizeObserver === 'function') {
       resizeObserver = new ResizeObserver(() => {
@@ -2135,6 +2225,8 @@
     function paint() {
       allowAll.hidden = !state.allowAll;
       if (destroyed) return;
+      // A scroll of this very moment has not been told yet.
+      if (pinned && !restoreScrollPending && scroller.clientHeight > 0) noticeReader();
       const stick = forceScroll || pinned;
       if (forceScroll) pinned = true;
       forceScroll = false;
@@ -2145,8 +2237,8 @@
       for (const it of items) {
         if (it && it.kind === 'permission' && it.toolCallId && !it.decision && pending.indexOf(it.requestId) !== -1) waiting.add(it.toolCallId);
       }
-      for (const it of items) {
-        if (!it || !it.key) continue;
+      for (const [i, it] of items.entries()) {
+        if (!it || !it.key || (it.kind === 'tool' && ev && ev.isBrowserTool(it))) continue;
         let n = nodes.get(it.key);
         const sig = sigOf(it, pending, waiting);
         if (!n) {
@@ -2154,7 +2246,9 @@
           n = build(it);
           n.sig = null;
           nodes.set(it.key, n);
-          list.appendChild(n.el);
+          // A line can go in ahead of text that is still being written.
+          const after = items[i + 1] && nodes.get(items[i + 1].key);
+          if (after) list.insertBefore(n.el, after.el); else list.appendChild(n.el);
         }
         if (n.sig !== sig) {
           n.sig = sig;
@@ -2163,6 +2257,7 @@
       }
       empty.hidden = items.length > 0;
       paintMeta();
+      jobs.update(state);
       setRunningInternal(!!state.turnOpen);
       updateTyping();
       if (stick) toBottom();
@@ -2442,6 +2537,15 @@
       reset,
       replay,
       send(text) { return doSend(text); },
+      // Something from the browser joins the message being written, or goes out with
+      // words of its own. item: { label, details, mimeType?, data?, dataUrl?, thumb?, kind? }
+      attach(item, text) {
+        if (!item || !item.label) return;
+        pendingImages.push(item);
+        if (text) setInputValue([input.value.trimEnd(), text].filter(Boolean).join('\n'));
+        paintAttachments(); syncComposer(); input.focus();
+      },
+      sendWith(text, item) { return doSend(text, [item]); },
       openFind() { if (!destroyed) find.open(); },
       openModelMenu() { if (!destroyed && !exited) openModelMenu(); },
       // Puts text at the caret, the way a file attach drops a path into a
@@ -2471,6 +2575,7 @@
         queued = [];
         sendNowItem = null;
         nodes.clear();
+        jobs.destroy();
         clearInterval(holdTimer);
         clearTimeout(findTimer);
         window.HuskFind.mark(tabId, [], []);

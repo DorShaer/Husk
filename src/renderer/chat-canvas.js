@@ -7,13 +7,13 @@
 // the same here as it does there. Explain sends a prompt to the chat; repository
 // editing stays on Source. Initialize Git explicitly confirms the folder first.
 
-const TABS = [['changes', 'Changes'], ['pr', 'Pull request'], ['checks', 'Checks']];
+const TABS = [['changes', 'Changes'], ['preview', 'Browser'], ['pr', 'Pull request'], ['checks', 'Checks']];
 const MAX_DIFF_LINES = 1500;
 const PR_POLL_MS = 60000;
 const COMMITS_FIRST = 15;
 const COMMITS_MORE = 30;
 
-const hooks = { root: () => '', since: () => Infinity, send: () => false, goto: () => {}, onToggle: () => {}, onPr: () => {}, initGit: () => {} };
+const hooks = { root: () => '', since: () => Infinity, send: () => false, goto: () => {}, onToggle: () => {}, onShut: () => {}, onPr: () => {}, initGit: () => {} };
 
 const st = {
   open: false,
@@ -280,7 +280,7 @@ async function loadPr() {
 function schedule() {
   if (st.timer) { clearInterval(st.timer); st.timer = 0; }
   if (!st.open) return;
-  st.timer = setInterval(() => { if (st.open && st.tab !== 'changes') loadPr(); }, PR_POLL_MS);
+  st.timer = setInterval(() => { if (st.open && (st.tab === 'pr' || st.tab === 'checks')) loadPr(); }, PR_POLL_MS);
 }
 
 // ─── Paint ───────────────────────────────────────────────────────────────────
@@ -305,8 +305,9 @@ function paint() {
     tabs.appendChild(b);
   }
   tabs.appendChild(h('span', 'cc-grow'));
-  tabs.appendChild(button('cc-icon-btn', '↻', () => refresh(), 'Read again'));
-  const x = button('cc-icon-btn', '✕', () => close(), 'Close');
+  const mark = (name, title, run) => { const b = button('cc-icon-btn', '', run, title); b.setAttribute('aria-label', title); b.appendChild(window.HuskBrowserIcons(name, 16)); return b; };
+  if (st.tab !== 'preview') tabs.appendChild(mark('reload', 'Read again', () => refresh()));
+  const x = mark('close', 'Close', () => shut());
   x.id = 'cc-close';
   tabs.appendChild(x);
   root.appendChild(tabs);
@@ -324,7 +325,9 @@ function paintBody() {
   if (!body || !foot) return;
   body.replaceChildren();
   foot.replaceChildren();
+  body.classList.remove('is-preview');
   if (st.tab === 'changes') paintChanges(body, foot);
+  else if (st.tab === 'preview') window.HuskPreview.paint(body);
   else if (st.tab === 'pr') paintPr(body, foot);
   else paintChecks(body, foot);
 }
@@ -575,7 +578,14 @@ function setTab(id) {
   if (!TABS.some((t) => t[0] === id)) return;
   st.tab = id;
   paint();
-  if (id === 'changes') loadChanges(); else loadPr();
+  try { hooks.onToggle(true); } catch (_) {}
+  load();
+}
+
+function load() {
+  if (st.tab === 'changes') loadChanges();
+  else if (st.tab === 'preview') paintBody();
+  else loadPr();
 }
 
 function refresh() {
@@ -588,7 +598,7 @@ function refresh() {
     st.root = root; st.entries = []; st.rows = {}; st.diff = null; st.image = null; st.diffSeq++;
     st.pr = null; st.prState = 'idle';
   }
-  if (st.tab === 'changes') loadChanges(); else loadPr();
+  load();
 }
 
 function open(req) {
@@ -600,7 +610,7 @@ function open(req) {
   paint();
   refresh();
   schedule();
-  if (!was) { try { hooks.onToggle(true); } catch (_) {} }
+  if (!was || r.tab) { try { hooks.onToggle(true); } catch (_) {} }
 }
 
 function close() {
@@ -611,12 +621,18 @@ function close() {
   try { hooks.onToggle(false); } catch (_) {}
 }
 
+// Closed by the user's own hand.
+function shut() { close(); try { hooks.onShut(); } catch (_) {} }
+
 window.ChatCanvas = {
   configure(o) { Object.assign(hooks, o || {}); },
   open,
   close,
+  shut,
   toggle() { if (st.open) close(); else open({}); },
   isOpen() { return st.open; },
+  tab() { return st.open ? st.tab : ''; },
+  repaint(tab) { if (st.open && st.tab === tab) paintBody(); },
   refresh,
   readPr,
   // The paths the last turn moved, so the list can lead with them.

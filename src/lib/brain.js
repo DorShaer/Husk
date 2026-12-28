@@ -175,11 +175,13 @@ function inScope(node, scope) {
 // recalled notes ahead of it; a prompt read back from an agent's own log is
 // shown and titled without them.
 // One leading context block; withoutContext strips them one at a time.
-const CONTEXT_BLOCK = /^\s*(?:\[Husk Brain(?: rules)?:[^\n]*\n[\s\S]*?\n\[End of Husk Brain (?:notes|rules)\]|\[Husk handoff:[^\n]*\n[\s\S]*?\n\[End of Husk handoff\])\s*/;
+const CONTEXT_BLOCK = /^\s*(?:\[Husk Brain(?: rules)?:[^\n]*\n[\s\S]*?\n\[End of Husk Brain (?:notes|rules)\]|\[Husk handoff:[^\n]*\n[\s\S]*?\n\[End of Husk handoff\]|\[Husk page marks:[^\n]*\n[\s\S]*?\n\[End of Husk page marks\])\s*/;
+// What the user pointed at follows a slash command, which has to come first.
+const MARKS_AFTER = /\n\n\[Husk page marks:[^\n]*\n[\s\S]*?\n\[End of Husk page marks\]\s*$/;
 function withoutContext(text) {
   let s = str(text);
   for (let next = s.replace(CONTEXT_BLOCK, ''); next !== s; next = s.replace(CONTEXT_BLOCK, '')) s = next;
-  return s;
+  return s.startsWith('/') ? s.replace(MARKS_AFTER, '') : s;
 }
 
 function createBrain({ file, fs, now, saveDelayMs, canonPath } = {}) {

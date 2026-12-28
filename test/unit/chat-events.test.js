@@ -333,3 +333,98 @@ test('an open turn reads the same everywhere and a cut-off call settles when it 
   assert.deepEqual(ended.items.filter((i) => i.kind === 'tool').map((i) => i.status), ['stopped', 'done']);
   assert.equal(reduceThread(ended, { type: 'tool', id: 'a', status: 'done' }).items.find((i) => i.id === 'a').status, 'done');
 });
+
+// ─── work beside the reply ───────────────────────────────────────────────────
+
+const Events = require('../../src/lib/chat-events');
+const task = (subtype, task_id, extra) => ({ type: 'system', subtype, task_id, ...extra });
+const started = (id, extra) => task('task_started', id, { description: `Job ${id}`, task_type: 'local_agent', is_backgrounded: true, ...extra });
+// Plays CLI lines into a thread, each at the given second.
+function play(steps, from) {
+  return steps.reduce((state, [second, line]) => normalizeClaudeEvent(line).reduce((st, e) => reduceThread(st, Object.assign(e, e.type === 'job' || e.type === 'jobs' ? { at: second * 1000 } : {})), state), from || emptyThread());
+}
+const lines = (state) => state.items.map((it) => it.text);
+
+test('a job is followed from its start to its end, and leaves one line', () => {
+  let s = play([[0, started('a', { tool_use_id: 'call-a' })], [1, started('b', { task_type: 'local_bash', description: 'Run the suite' })]]);
+  assert.equal(Events.jobsLabel(Events.runningJobs(s)), '1 agent and 1 command');
+  s = play([[2, task('task_progress', 'a', { description: 'Reading app.js', last_tool_name: 'Read', usage: { tool_uses: 4, total_tokens: 1200, duration_ms: 9 } })]], s);
+  assert.deepEqual([s.jobs[0].doing, s.jobs[0].steps, s.jobs[0].tokens, s.jobs[0].toolId], ['Reading app.js', 4, 1200, 'call-a']);
+  s = play([
+    [65, task('task_updated', 'a', { patch: { status: 'completed', end_time: 1 } })],
+    [65, task('task_notification', 'a', { status: 'completed', output_file: '', summary: 'Agent "Job a" finished' })],
+    [70, task('task_updated', 'b', { patch: { status: 'failed' } })],
+    [70, task('task_notification', 'b', { status: 'failed', output_file: '', summary: 'Background command "Run the "big" suite" failed with exit code 144' })],
+  ], s);
+  assert.deepEqual(lines(s), ['Job a · finished in 1m 5s', 'Run the suite · failed after 1m 9s · exit code 144']);
+  assert.equal(Events.runningJobs(s).length, 0);
+});
+
+test('only work that runs beside the reply is shown', () => {
+  let s = play([
+    [0, started('fg', { task_type: 'local_bash', is_backgrounded: false })],
+    [0, started('old', { task_type: 'local_bash', is_backgrounded: undefined })],
+    [0, started('wait', { is_backgrounded: false })],
+    [0, started('own', { ambient: true })],
+    [0, started('hidden', { skip_transcript: true })],
+    [0, task('task_progress', 'never-announced', { description: 'x', usage: {} })],
+  ]);
+  assert.deepEqual(Events.runningJobs(s).map((j) => j.id), ['wait']);
+  // A command sent to the background joins with the time it has already taken.
+  s = play([[30, task('task_updated', 'fg', { patch: { is_backgrounded: true } })]], s);
+  assert.deepEqual(Events.runningJobs(s).map((j) => [j.id, j.startedAt]), [['fg', 0], ['wait', 0]]);
+  // What the reply was waiting for ends with the reply, without a line.
+  s = reduceThread(s, { type: 'turn_end', stopReason: 'end_turn' });
+  assert.deepEqual(s.jobs.map((j) => j.id), ['fg']);
+  assert.deepEqual(lines(s), [undefined]);
+});
+
+test('the live list settles what a missed event left open', () => {
+  const list = (...ids) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: ids.map((id) => ({ task_id: id, task_type: 'local_bash', description: `Job ${id}` })).concat({ task_id: 'own', task_type: 'dream', description: 'x', ambient: true }) });
+  let s = play([[0, list('a')], [0, started('a', { task_type: 'local_bash' })], [5, list('a', 'b')]]);
+  assert.deepEqual(Events.runningJobs(s).map((j) => [j.id, j.startedAt]), [['a', 0], ['b', 5000]]);
+  s = play([[9, list('b')]], s);
+  assert.deepEqual([Events.runningJobs(s).map((j) => j.id), lines(s)], [['b'], ['Job a · ended after 9s']]);
+  // Its own word can still come later, and does not add a second line.
+  s = play([[10, task('task_notification', 'a', { status: 'completed', output_file: '', summary: 'x' })]], s);
+  assert.deepEqual([s.jobs[0].status, s.items.length], ['done', 1]);
+  // An agent that leaves takes everything with it.
+  s = reduceThread(s, { type: 'jobs', live: [], gone: true, at: 20000 });
+  assert.deepEqual([Events.runningJobs(s).length, lines(s)[1]], [0, '1 command stopped with the chat\'s agent']);
+  assert.equal(reduceThread(s, { type: 'jobs', live: [], gone: true, at: 30000 }).items.length, 2);
+});
+
+test('an agent that runs again starts over, and late word of its earlier run is dropped', () => {
+  let s = play([[0, started('a', { run_id: 'r1' })], [10, task('task_notification', 'a', { run_id: 'r1', status: 'completed', output_file: '', summary: '' })], [20, started('a', { run_id: 'r2' })]]);
+  assert.deepEqual([s.jobs.length, s.jobs[0].status, s.jobs[0].startedAt], [1, 'running', 20000]);
+  s = play([[21, task('task_notification', 'a', { run_id: 'r1', status: 'failed', output_file: '', summary: '' })]], s);
+  assert.equal(s.jobs[0].status, 'running');
+});
+
+test('a job that ends while text is being written goes in ahead of it', () => {
+  let s = fold([{ type: 'text', text: 'Half a sen' }], play([[0, started('a')]]));
+  s = play([[3, task('task_notification', 'a', { status: 'stopped', output_file: '', summary: '' })]], s);
+  s = fold([{ type: 'text', text: 'tence.' }, { type: 'block_end' }, { type: 'text_final', text: 'Half a sentence.' }], s);
+  assert.deepEqual(lines(s), ['Job a · stopped after 3s', 'Half a sentence.']);
+  assert.equal(new Set(s.items.map((it) => it.key)).size, 2);
+});
+
+test('endings answered together close one turn', () => {
+  const result = (extra) => normalizeClaudeEvent({ type: 'result', subtype: 'success', result: '', ...extra }).map((e) => e.type);
+  assert.deepEqual(result({ num_turns: 0, origin: { kind: 'task-notification' } }), []);
+  assert.deepEqual(result({ num_turns: 2, origin: { kind: 'task-notification' } }), ['turn_end']);
+  assert.deepEqual(result({ num_turns: 0 }), ['turn_end']);
+});
+
+test('a long list of ended jobs never pushes out one that runs', () => {
+  const s = play([[0, started('first')], ...Array.from({ length: 90 }, (_, i) => [[i, started('n' + i)], [i, task('task_notification', 'n' + i, { status: 'completed', output_file: '', summary: '' })]]).flat()]);
+  assert.equal(s.jobs.length, 60);
+  assert.deepEqual(Events.runningJobs(s).map((j) => j.id), ['first']);
+});
+
+test('times and counts read the way a person says them', () => {
+  assert.deepEqual([0, 59000, 61000, 3600000, 7384000].map(Events.jobTime), ['0s', '59s', '1m 1s', '1h 0m', '2h 3m']);
+  const of = (...kinds) => Events.jobsLabel(kinds.map((kind) => ({ kind })));
+  assert.deepEqual([of(), of('command'), of('agent', 'agent', 'command', 'monitor')], ['', '1 command', '2 agents, 1 command and 1 monitor']);
+  assert.deepEqual([Events.jobFault('Agent "x" failed: API error 529'), Events.jobFault('Out of memory'), Events.jobFault('')], ['API error 529', 'Out of memory', '']);
+});

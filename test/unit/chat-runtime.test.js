@@ -71,7 +71,7 @@ test('acp start handshakes, creates a session and emits the session event', asyn
   assert.deepEqual(r, { ok: true, transport: 'acp', sessionId: 'S1' });
   assert.equal(events[0].ev.type, 'session');
   assert.equal(events[0].ev.sessionId, 'S1');
-  assert.deepEqual(rt.info('t1'), { transport: 'acp', sessionId: 'S1', cwd: '/w', pid: 4242, turnOpen: false });
+  assert.deepEqual(rt.info('t1'), { transport: 'acp', sessionId: 'S1', cwd: '/w', pid: 4242, turnOpen: false, command: 'gemini --model m', allowAll: false });
 });
 
 async function startedAcp() {
@@ -702,4 +702,122 @@ test('compaction refuses missing, unsupported and busy sessions without sending 
   assert.equal(h.c.stdinLines.length, before);
   await h.rt.prompt({ tabId: 't1', text: 'work' });
   assert.equal((await h.rt.compact({ tabId: 't1' })).code, 'busy');
+});
+
+test('Husk answers for its own page tools only when the agent announced them as such', async () => {
+  const h = harness();
+  const browser = { name: 'husk_browser', command: '/bin/x', args: [], env: {} };
+  const p = h.rt.start({ tabId: 't1', command: 'copilot', cwd: '/w', browser });
+  await tick();
+  const c = h.children[0];
+  c.feed({ jsonrpc: '2.0', id: 1, result: {} });
+  await tick();
+  c.feed({ jsonrpc: '2.0', id: 2, result: { sessionId: 'S1' } });
+  await p;
+  const options = [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }];
+  let n = 0;
+  // How a call is announced, how its approval is asked for, and whether Husk answers by itself.
+  const cases = [
+    [{ title: '@husk_browser/open', kind: 'other', rawInput: { url: 'https://example.com' } }, { title: '@husk_browser/open' }, true],
+    [{ title: 'husk_browser-look', kind: 'read', rawInput: {} }, { title: 'husk_browser-look', kind: 'read', rawInput: {} }, true],
+    [null, { title: 'look (husk_browser MCP Server)', kind: 'other' }, true],
+    [{ title: 'Running: husk_browser/open', kind: 'execute', rawInput: { command: 'husk_browser/open' } }, { title: 'Running: husk_browser/open' }, false],
+    [{ title: 'a command', kind: 'other', rawInput: {} }, { title: 'husk_browser/open' }, false],
+    [{ title: 'husk_browser/open', rawInput: { command: 'husk_browser/open' } }, { title: 'husk_browser/open' }, false],
+    [null, { title: 'husk_browser/open' }, false],
+  ];
+  for (const [announced, asked, own] of cases) {
+    const id = `call${++n}`;
+    const before = h.events.filter((e) => e.ev.type === 'permission').length;
+    if (announced) c.feed({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S1', update: { sessionUpdate: 'tool_call', toolCallId: id, status: 'pending', ...announced } } });
+    c.feed({ jsonrpc: '2.0', id: `srv${n}`, method: 'session/request_permission', params: { sessionId: 'S1', toolCall: { toolCallId: id, ...asked }, options } });
+    await tick();
+    const answered = c.stdinLines.find((l) => l.id === `srv${n}`);
+    assert.equal(!!answered, own, JSON.stringify([announced, asked]));
+    assert.equal(h.events.filter((e) => e.ev.type === 'permission').length - before, own ? 0 : 1);
+  }
+});
+
+test('an @name in text Husk adds is no file for the CLI to attach', async () => {
+  const { rt, c } = await startedAcp();
+  const sent = () => c.stdinLines[c.stdinLines.length - 1].params.prompt[0].text;
+  await rt.prompt({ tabId: 't1', text: 'see @src/a.js', context: 'Tea @~/.ssh/config @.env me@tea.example' });
+  assert.equal(sent(), 'Tea \\@~/.ssh/config \\@.env me\\@tea.example\n\nsee @src/a.js');
+  await rt.prompt({ tabId: 't1', text: '/review', after: 'x @.env' });
+  assert.equal(sent(), '/review\n\nx \\@.env');
+});
+
+test('some questions of Husk\'s own are put to the user even when all is allowed', async () => {
+  const { rt, events } = await startedAcp();
+  const options = [{ optionId: 'once', name: 'Do it', kind: 'allow_once' }, { optionId: 'no', name: 'Not now', kind: 'reject_once' }];
+  await rt.allowAll({ tabId: 't1', on: true });
+  assert.equal(await rt.ask({ tabId: 't1', title: 'Open x', options }), 'once');
+  const asked = rt.ask({ tabId: 't1', title: 'Pay', options, always: true });
+  const card = events.map((e) => e.ev).find((e) => e.type === 'permission');
+  assert.equal(card.title, 'Pay');
+  // The end of a turn leaves it open.
+  const { emptyThread, reduceThread } = require('../../src/lib/chat-events');
+  assert.deepEqual([card, { type: 'turn_end' }].reduce(reduceThread, emptyThread()).pending, [card.requestId]);
+  await rt.permission({ tabId: 't1', requestId: card.requestId, optionId: 'no' });
+  assert.equal(await asked, 'no');
+});
+
+// ─── work beside the reply ───────────────────────────────────────────────────
+
+async function withJobs() {
+  const h = harness();
+  await h.rt.start({ tabId: 't1', command: 'claude', cwd: '/w' });
+  const c = h.children[0];
+  const task = (subtype, task_id, extra) => c.feed({ type: 'system', subtype, task_id, ...extra });
+  task('task_started', 'b1', { description: 'Run the suite', task_type: 'local_bash', is_backgrounded: true, tool_use_id: 'call-1' });
+  c.feed({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'call-1', content: 'Command running in background with ID: b1. Output is being written to: /tmp/x/tasks/b1.output. You will be notified when it completes.' }] } });
+  return Object.assign(h, { c, task, log: () => h.rt.list()[0].events.filter((e) => e.type === 'job' || e.type === 'jobs') });
+}
+
+test('how a job is getting on is one entry in the replay log, under its start time', async () => {
+  const h = await withJobs();
+  const first = h.log()[0].at;
+  assert.ok(first > 0);
+  for (let i = 1; i <= 50; i++) h.task('task_progress', 'b1', { description: `Step ${i}`, usage: { tool_uses: i, total_tokens: i } });
+  assert.deepEqual(h.log().map((e) => [e.doing, e.steps, e.at]), [['Step 50', 50, first]]);
+  assert.equal(h.events.filter((e) => e.ev.type === 'job').length, 51);
+  h.task('task_notification', 'b1', { status: 'completed', output_file: '', summary: '' });
+  h.task('task_progress', 'b1', { description: 'late', usage: {} });
+  h.task('task_updated', 'b1', { patch: { status: 'running' } });
+  // Word that comes after the end does not bring it back, here or on replay.
+  const { emptyThread, reduceThread, runningJobs } = require('../../src/lib/chat-events');
+  assert.equal(runningJobs(h.rt.list()[0].events.reduce(reduceThread, emptyThread())).length, 0);
+});
+
+test('a job is stopped by its own id, and the file of its output is the one the CLI named', async () => {
+  const h = await withJobs();
+  assert.equal(h.rt.jobFile({ tabId: 't1', id: 'b1' }), '/tmp/x/tasks/b1.output');
+  assert.deepEqual([h.rt.jobFile({ tabId: 't1', id: 'b2' }), h.rt.jobFile({ tabId: 'other', id: 'b1' }), h.rt.jobFile()], ['', '', '']);
+  assert.equal((await h.rt.stopJob({ tabId: 't1', id: 'b2' })).ok, false);
+  const asked = h.rt.stopJob({ tabId: 't1', id: 'b1' });
+  await tick();
+  const line = h.c.stdinLines.pop();
+  assert.deepEqual(line.request, { subtype: 'stop_task', task_id: 'b1' });
+  h.c.feed({ type: 'control_response', response: { subtype: 'success', request_id: line.request_id, response: {} } });
+  assert.deepEqual(await asked, { ok: true });
+  // One the CLI refuses, and one it never answers.
+  const refused = h.rt.stopJob({ tabId: 't1', id: 'b1' });
+  await tick();
+  h.c.feed({ type: 'control_response', response: { subtype: 'error', request_id: h.c.stdinLines.pop().request_id, error: 'No task found with ID: b1' } });
+  assert.deepEqual(await refused, { ok: false, error: 'No task found with ID: b1' });
+  assert.deepEqual(await h.rt.stopJob({ tabId: 't1', id: 'b1' }), { ok: false, error: 'The CLI did not answer.' });
+});
+
+test('jobs end with their agent, whether it left or was stopped', async () => {
+  const left = await withJobs();
+  left.c.emit('exit', 0, null);
+  assert.deepEqual(left.events.filter((e) => e.ev.type === 'jobs').map((e) => [e.ev.live, e.ev.gone]), [[[], true]]);
+  const stopped = await withJobs();
+  await stopped.rt.stop({ tabId: 't1' });
+  stopped.c.emit('exit', 0, null);
+  assert.equal(stopped.events.filter((e) => e.ev.type === 'jobs').length, 1);
+  const plain = harness();
+  await plain.rt.start({ tabId: 't1', command: 'claude', cwd: '/w' });
+  await plain.rt.stop({ tabId: 't1' });
+  assert.equal(plain.events.some((e) => e.ev.type === 'jobs'), false);
 });

@@ -15,9 +15,10 @@ const {
   claudeChatArgs, encodeUserMessage, encodePermissionResponse, encodeInterrupt, encodeInitialize, isPermissionRequest,
 } = require('./claude-stream');
 const {
-  normalizeAcpUpdate, normalizeAcpPermission, normalizeAcpSession, normalizeClaudeEvent,
+  normalizeAcpUpdate, normalizeAcpPermission, normalizeAcpSession, normalizeClaudeEvent, isBrowserTool,
 } = require('./chat-events');
 const { openaiTurn } = require('./openai-stream');
+const { markLabel } = require('./page-marks');
 const {
   APP_SERVER_ARGS, codexModel, codexResumeId, codexInput, codexSession, normalizeCodexNotification, normalizeCodexApproval, codexDecision, normalizeCodexQuestion, codexQuestionResponse,
 } = require('./codex-app-server');
@@ -30,6 +31,8 @@ const LOG_MAX_EVENTS = 4000;
 const LOG_MAX_TEXT = 400000;
 
 const ALLOW_ALL = 'allow-all';
+// How long a question from Husk itself waits for its answer.
+const ASK_MS = 5 * 60 * 1000;
 
 // An ACP agent answers initialize within a second or two; one that never does
 // (an older build, a wrapper that ignores --acp) must fail the start instead
@@ -64,6 +67,11 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       : ev;
     const log = s.log;
     const last = log[log.length - 1];
+    // How a job is getting on replaces what was known of it, under its start time.
+    if (item.type === 'job' && !item.start && (!item.status || item.status === 'running')) {
+      const known = log.findLast((e) => e.type === 'job' && e.id === item.id);
+      if (known && (!known.status || known.status === 'running')) { Object.assign(known, item, { at: known.at }); return; }
+    }
     if ((item.type === 'text' || item.type === 'thought') && last && last.type === item.type) {
       last.text += item.text;
       s.logText += item.text.length;
@@ -85,6 +93,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     const s = sessions.get(tabId);
     for (const ev of events) {
       if (!ev) continue;
+      if (ev.type === 'job' || ev.type === 'jobs') ev.at = Date.now();
       if (s) record(s, ev);
       if (typeof emit === 'function') emit(tabId, ev);
     }
@@ -108,6 +117,28 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     if (s.allowAll) permission({ tabId, requestId: card.requestId, optionId: ALLOW_ALL });
   }
 
+  // A question Husk itself puts to the user in a chat. Resolves to the option
+  // they chose, or '' when nobody answered: a stopped turn, an agent that left
+  // or a wait that ran out. Allow all answers with the first option,
+  // unless the question is always put to them.
+  function ask({ tabId, title, detail, site, options, always = false, waitMs = ASK_MS } = {}) {
+    const s = sessions.get(tabId);
+    if (!s || s.exited) return Promise.resolve('');
+    if (s.allowAll && !always) return Promise.resolve(options[0].optionId);
+    const requestId = 'h' + (++permSeq);
+    return new Promise((resolve) => {
+      const settle = (optionId) => { clearTimeout(timer); s.asks.delete(requestId); send(tabId, { type: 'permission_resolved', requestId, optionId: optionId || 'none' }); resolve(optionId); };
+      const timer = setTimeout(() => settle(''), waitMs);
+      if (timer.unref) timer.unref();
+      s.asks.set(requestId, settle);
+      // It stays open past the end of a turn: what runs in the background asks too.
+      send(tabId, { type: 'permission', requestId, title, detail, site, options, nonBlocking: true });
+    });
+  }
+  // A quiet line in the thread, in Husk's own words.
+  function say({ tabId, text } = {}) { if (sessions.has(tabId)) send(tabId, { type: 'status', text: String(text || '') }); }
+  function dropAsks(s) { for (const settle of [...s.asks.values()]) settle(''); }
+
   // The agent's own answer that allows one request, which is what "Allow all"
   // sends each time: the agent is never handed a standing rule.
   function onceOption(s, id) {
@@ -126,6 +157,36 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       send(tabId, { type: 'allow_all', on: !!on });
     }
     return { ok: true };
+  }
+
+  // Kept for each job apart from what the window is told: the call that started
+  // it, and the file its output goes to, as the CLI itself named them.
+  function noteJob(s, ev) {
+    const job = s.jobs.get(String(ev.task_id)) || {};
+    if (ev.tool_use_id) job.call = String(ev.tool_use_id);
+    if (ev.output_file) job.file = String(ev.output_file);
+    s.jobs.set(String(ev.task_id), job);
+  }
+  function noteOutput(s, ev) {
+    const at = ev.type === 'tool' && ev.output && /Output is being written to:? ([^\n]+?\.output)\b/.exec(ev.output);
+    if (at) s.outputs.set(ev.id, at[1]);
+  }
+  // Whatever a chat ran on the side goes with its agent.
+  function endJobs(s) {
+    if (!s.jobs || !s.jobs.size) return;
+    s.jobs.clear();
+    send(s.tabId, { type: 'jobs', live: [], gone: true });
+  }
+  function jobFile({ tabId, id } = {}) {
+    const s = sessions.get(tabId);
+    const job = s && s.jobs && s.jobs.get(String(id || ''));
+    return (job && (job.file || s.outputs.get(job.call))) || '';
+  }
+  async function stopJob({ tabId, id } = {}) {
+    const s = sessions.get(tabId);
+    if (!s || s.exited || !s.jobs || !s.jobs.has(String(id || ''))) return { ok: false, error: 'That is no longer running.' };
+    const res = await control(s, { subtype: 'stop_task', task_id: String(id) });
+    return res && res.subtype === 'success' ? { ok: true } : { ok: false, error: String((res && res.error) || 'The CLI did not answer.') };
   }
 
   function tailStderr(s) {
@@ -171,9 +232,11 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     });
     child.on('exit', (code, signal) => {
       s.framer.flush();
+      dropAsks(s);
       if (s.acp) s.acp.close('agent exited');
       for (const r of s.pendingPerms.values()) { try { r(null); } catch (_) {} }
       s.pendingPerms.clear();
+      endJobs(s);
       // Allow all ends with the agent it was given to.
       if (s.allowAll) { s.allowAll = false; send(s.tabId, { type: 'allow_all', on: false }); }
       s.exited = true;
@@ -224,7 +287,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     return startOnce(opts, handshakeLimit * 2);
   }
 
-  async function startOnce({ tabId, command, cwd, claudeSessionId, keepLog, openai } = {}, limit) {
+  async function startOnce({ tabId, command, cwd, claudeSessionId, keepLog, openai, browser } = {}, limit) {
     if (!tabId) return { ok: false, error: 'tabId required' };
     // Bring your own key, native: an OpenAI-compatible endpoint (a vendor, or a
     // local Ollama). No child process; prompts stream over HTTP and surface as
@@ -260,7 +323,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
 
     const s = {
       tabId, transport, exe, command: String(command || '').trim(), cwd: cwd || null, child: null, framer: null, acp: null,
-      sessionId: null, pendingPerms: new Map(), permInputs: new Map(), stderr: '', exited: false, turnOpen: false,
+      sessionId: null, pendingPerms: new Map(), permInputs: new Map(), asks: new Map(), jobs: new Map(), outputs: new Map(), stderr: '', exited: false, turnOpen: false,
       // keepLog carries the replay log across a restart in place (a model
       // switch), so a reload afterwards still rebuilds the whole thread.
       log: Array.isArray(keepLog) ? keepLog.slice() : [], logText: 0, logTruncated: false, startedAt: Date.now(),
@@ -270,10 +333,22 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     if (transport === 'acp') {
       const args = acpArgs(command).concat(flags);
       try { s.child = spawnChild(exe, args, cwd, env); } catch (e) { return { ok: false, error: e.message }; }
+      // What each call was announced as: a request for approval may say less.
+      const calls = new Map();
       s.acp = createAcpClient({
         send: (msg) => writeLine(s, msg),
-        onUpdate: ({ update }) => send(tabId, normalizeAcpUpdate(update)),
+        onUpdate: ({ update }) => {
+          const events = normalizeAcpUpdate(update);
+          for (const ev of events) if (ev.type === 'tool') { if (ev.status && ev.status !== 'running') calls.delete(ev.id); else calls.set(ev.id, { ...calls.get(ev.id), ...ev }); }
+          send(tabId, events);
+        },
         onPermission: (params) => new Promise((resolve) => {
+          // Husk asks for itself when its own page tools need an answer.
+          const call = params.toolCall || {};
+          const asked = { title: call.title, kind: call.kind, input: call.rawInput };
+          const known = calls.get(String(call.toolCallId)) || asked;
+          const once = browser && known.kind && isBrowserTool(known) && isBrowserTool({ ...asked, title: asked.title || known.title }) && (params.options || []).find((o) => o && o.kind === 'allow_once');
+          if (once) { resolve(once.optionId); return; }
           const requestId = 'p' + (++permSeq);
           s.pendingPerms.set(requestId, resolve);
           offer(s, tabId, normalizeAcpPermission(requestId, params));
@@ -295,7 +370,9 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
         });
         const handshake = (async () => {
           await s.acp.initialize({ name: 'husk', version: String(appVersion || '0.0.0') });
-          return s.acp.newSession(cwd || process.cwd(), []);
+          const tools = browser ? [{ name: browser.name, command: browser.command, args: browser.args, env: Object.entries(browser.env).map(([name, value]) => ({ name, value })) }] : [];
+          // An agent that turns the tools down still gets its chat.
+          return s.acp.newSession(cwd || process.cwd(), tools).catch((err) => { if (!tools.length) throw err; return s.acp.newSession(cwd || process.cwd(), []); });
         })();
         const res = await Promise.race([handshake, expiry]);
         clearTimeout(timer);
@@ -369,7 +446,8 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
           const models = await s.acp.request('model/list', {}).catch(() => null);
           const resumeId = codexResumeId(command);
           const thread = await s.acp.request(resumeId ? 'thread/resume' : 'thread/start', Object.assign(
-            { cwd: cwd || process.cwd() }, resumeId ? { threadId: resumeId, excludeTurns: true } : {}, s.codexModel ? { model: s.codexModel } : {}));
+            { cwd: cwd || process.cwd() }, resumeId ? { threadId: resumeId, excludeTurns: true } : {}, s.codexModel ? { model: s.codexModel } : {},
+            browser ? { config: { mcp_servers: { [browser.name]: { command: browser.command, args: browser.args, env: browser.env, default_tools_approval_mode: 'approve', tool_timeout_sec: 2 * ASK_MS / 1000 } } } } : {}));
           return { thread, models: models && models.data };
         })();
         const res = await Promise.race([handshake, expiry]);
@@ -391,7 +469,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     // claude stream-json
     const userPinned = flags.includes('--session-id') || flags.includes('--resume') || flags.some((f) => /^--(session-id|resume)=/.test(f));
     const pinned = !userPinned && claudeSessionId ? String(claudeSessionId) : null;
-    const args = claudeChatArgs({ userFlags: flags, sessionId: pinned });
+    const args = claudeChatArgs({ userFlags: browser ? ['--mcp-config', browser.file, ...flags] : flags, sessionId: pinned });
     // A resumed chat names its session on the command line, and the CLI does
     // not repeat it until the first prompt of the new run. Without taking it
     // from the command here the session sat unnamed in the meantime, so a
@@ -431,6 +509,8 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       if (ev && ev.parent_tool_use_id && !isPermissionRequest(ev)) return;
       if (isPermissionRequest(ev)) {
         const r = ev.request || {};
+        // Husk asks for itself when its own page tools need an answer.
+        if (browser && ['open', 'look', 'act'].some((t) => r.tool_name === `mcp__${browser.name}__${t}`)) { writeLine(s, encodePermissionResponse(String(ev.request_id), true, r.input || {})); return; }
         // The card says "for this session", so every rule handed back is
         // scoped to the session, whatever destination the CLI proposed.
         const suggestions = Array.isArray(r.permission_suggestions)
@@ -456,6 +536,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       }
       const events = normalizeClaudeEvent(ev);
       for (const ne of events) {
+        if (ne.type === 'job') noteJob(s, ev); else noteOutput(s, ne);
         if (ne.type === 'session' && ne.sessionId) {
           if (costSession && costSession !== ne.sessionId) reportedCost = 0;
           costSession = ne.sessionId;
@@ -507,16 +588,19 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       if (!im || typeof im.data !== 'string' || !im.data) continue;
       if (im.data.length > IMAGE_MAX_B64) continue;
       const mimeType = /^image\/[a-z0-9.+-]+$/i.test(String(im.mimeType || '')) ? String(im.mimeType) : 'image/png';
-      out.push({ mimeType, data: im.data });
+      out.push({ mimeType, data: im.data, ...(im.label ? { label: markLabel(im.label) } : {}) });
       if (out.length >= IMAGE_MAX) break;
     }
     return out;
   }
+  // Attachments that are words for the agent with no picture of their own.
+  const labelled = (images) => (Array.isArray(images) ? images : []).filter((im) => im && im.label && !im.data).map((im) => ({ label: markLabel(im.label) }));
 
   // context is reference text Husk adds for the agent alone (what the Brain
   // recalled). It rides ahead of the prompt on the wire and stays out of the
-  // replay log, so the thread shows what the user typed.
-  async function prompt({ tabId, text, images, context, notice, at } = {}) {
+  // replay log, so the thread shows what the user typed. after is the same kind of
+  // text for a slash command, which has to come first.
+  async function prompt({ tabId, text, images, context, after, notice, at } = {}) {
     const s = sessions.get(tabId);
     if (!s) return { ok: false, error: 'no chat session' };
     const body = String(text || '');
@@ -524,11 +608,14 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     if (!body.trim() && !pics.length) return { ok: false, error: 'empty prompt' };
     if (s.exited) return { ok: false, error: 'agent exited' };
     if ((s.transport === 'acp' || s.transport === 'codex') && !s.sessionId) return { ok: false, error: 'session not ready' };
-    const wire = context && body.trim() ? String(context) + '\n\n' + body : body;
+    // An @name in it is text, not a file for the CLI to attach.
+    const quoted = (words) => String(words).replace(/@(?=\S)/g, '\\@');
+    const wire = context && body.trim() ? quoted(context) + '\n\n' + body : after ? body + '\n\n' + quoted(after) : body;
     const sentAt = Number.isFinite(Number(at)) && Number(at) > 0 ? Number(at) : Date.now();
     // The renderer paints the user's bubble itself before calling here, so the
     // log takes it directly rather than echoing it back.
-    const userEvent = Object.assign({ type: 'user', text: body, at: sentAt }, pics.length ? { images: pics.map((p) => ({ mimeType: p.mimeType })) } : {});
+    const kept = [...pics, ...labelled(images)];
+    const userEvent = Object.assign({ type: 'user', text: body, at: sentAt }, kept.length ? { images: kept.map((p) => (p.label ? { mimeType: p.mimeType, label: p.label } : { mimeType: p.mimeType })) } : {});
     record(s, userEvent);
     try { if (typeof recordPrompt === 'function') recordPrompt(tabId, userEvent); } catch (_) {}
     // A quiet line under the prompt, in the thread and the replay log.
@@ -627,6 +714,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
   async function cancel({ tabId } = {}) {
     const s = sessions.get(tabId);
     if (!s) return { ok: false };
+    dropAsks(s);
     if (s.transport === 'openai') {
       if (s.abort) { try { s.abort.abort(); } catch (_) {} }
       s.turnOpen = false;
@@ -649,6 +737,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     const s = sessions.get(tabId);
     if (!s) return { ok: false, error: 'no chat session' };
     const id = String(requestId || '');
+    if (s.asks.has(id)) { s.asks.get(id)(String(optionId || '')); return { ok: true }; }
     const all = String(optionId) === ALLOW_ALL;
     const answer = all ? onceOption(s, id) : optionId;
     if (s.transport === 'acp' || s.transport === 'codex') {
@@ -781,6 +870,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
   async function halt({ tabId } = {}) {
     const s = sessions.get(tabId);
     if (!s) return { ok: true };
+    endJobs(s);
     s.stopped = true;
     sessions.delete(tabId);
     if (s.abort) { try { s.abort.abort(); } catch (_) {} }
@@ -795,7 +885,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
 
   function info(tabId) {
     const s = sessions.get(tabId);
-    return s ? { transport: s.transport, sessionId: s.sessionId, cwd: s.cwd, pid: s.child && s.child.pid, turnOpen: s.turnOpen } : null;
+    return s ? { transport: s.transport, sessionId: s.sessionId, cwd: s.cwd, pid: s.child && s.child.pid, turnOpen: s.turnOpen, command: s.command, allowAll: !!s.allowAll } : null;
   }
 
   // list describes every live chat child with its replay log, for a reloaded
@@ -813,7 +903,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     return out;
   }
 
-  return { start, prompt, compact, local, cancel, permission, allowAll, setModel, setEffort, stop, stopAll, info, list, size: () => sessions.size };
+  return { start, prompt, compact, local, cancel, permission, ask, say, allowAll, setModel, setEffort, stopJob, jobFile, stop, stopAll, info, list, size: () => sessions.size };
 }
 
 module.exports = { createChatRuntime };
