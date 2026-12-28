@@ -13,7 +13,7 @@ const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$/;
 const MAX_BYTES = 2 * 1024 * 1024;
 const OUTPUT_KEEP = 2000;
 // State events repeat often and carry nothing a transcript reader needs.
-const SKIP = new Set(['session', 'commands', 'usage', 'billing', 'mode', 'title', 'allow_all', 'thought', 'turn_start']);
+const SKIP = new Set(['session', 'commands', 'usage', 'billing', 'mode', 'title', 'allow_all', 'thought', 'turn_start', 'job', 'jobs']);
 
 function validId(id) { return typeof id === 'string' && ID_RE.test(id); }
 
@@ -178,13 +178,19 @@ function createTranscriptStore({ dir, fs, maxBytes } = {}) {
     try { const st = fs.lstatSync(fileOf(id)); return st.isFile() && !st.isSymbolicLink() && st.size > 0; } catch (_) { return false; }
   }
 
+  function remove(id) {
+    if (!validId(id)) return;
+    open.delete(id);
+    try { fs.unlinkSync(fileOf(id)); } catch (_) {}
+  }
+
   function flushAll() { for (const id of open.keys()) flush(id); }
 
   function prune(days, now) {
     return pruneDir(fs, dir, days, now);
   }
 
-  return { append, flush, flushAll, read, has, prune, fileOf };
+  return { append, flush, flushAll, read, has, remove, prune, fileOf };
 }
 
 module.exports = { createTranscriptStore, transcriptId, pruneDir, writePrivate, MAX_BYTES };

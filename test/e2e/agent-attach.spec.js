@@ -14,14 +14,17 @@ const sanitize = (p) => p.replace(/[^a-zA-Z0-9]/g, '-');
 
 // One live agent in each of two projects, so a fleet scoped to one directory
 // is visibly short of the other.
+// Above the largest process id the system hands out, so nothing answers to it.
+const DEAD_PID = 4_200_000;
+
 function makeFleet(now, husk, other) {
   const mk = (id, sessionId, name, cwd, state, pid) => ({
     kind: 'background', id, sessionId, name, cwd, state, status: state,
     startedAt: now - 5 * 60_000, ...(pid ? { pid } : {}),
   });
   return [
-    mk('agent-here', '96cb2d85-26b1-4dc7-abb3-467de954ff69', 'Harden the release workflow', husk, 'blocked', 4021),
-    mk('agent-away', 'a1b2c3d4-1111-4dc7-abb3-000000000001', 'Audit the scanner findings', other, 'working', 4022),
+    mk('agent-here', '96cb2d85-26b1-4dc7-abb3-467de954ff69', 'Harden the release workflow', husk, 'blocked', DEAD_PID),
+    mk('agent-away', 'a1b2c3d4-1111-4dc7-abb3-000000000001', 'Audit the scanner findings', other, 'working', DEAD_PID + 1),
     mk('agent-past', 'a1b2c3d4-2222-4dc7-abb3-000000000002', 'Review uncommitted changes', husk, 'done'),
   ];
 }

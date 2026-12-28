@@ -35,6 +35,52 @@ function peekFromEvents(events, max = 24) {
   return { entries: out, model, empty: out.length === 0 };
 }
 
+// Preserve recorded text and pair tool updates with their calls in the activity view.
+function activityFromEvents(events) {
+  const entries = [];
+  const tools = new Map();
+  let model = '';
+  let streaming = null;
+  for (const ev of events) {
+    if (!ev) continue;
+    const ts = typeof ev.at === 'number' ? ev.at : 0;
+    if (ev.type === 'text') {
+      if (!streaming) {
+        streaming = { kind: 'assistant', text: '', ts };
+        entries.push(streaming);
+      }
+      streaming.text += ev.text || '';
+      continue;
+    }
+    streaming = null;
+    if (ev.type === 'session' && modelValue(ev.model)) model = modelValue(ev.model);
+    else if (ev.type === 'user' && withoutContext(ev.text).trim()) {
+      entries.push({ kind: 'user', text: withoutContext(ev.text), ts });
+    } else if (ev.type === 'text_final' && ev.text) {
+      entries.push({ kind: 'assistant', text: ev.text, ts });
+    } else if (ev.type === 'tool') {
+      let entry = ev.id && tools.get(ev.id);
+      if (!entry && (ev.title || typeof ev.output === 'string')) {
+        entry = { kind: 'tool', tool: ev.title || 'Tool result', text: '', ts, id: ev.id };
+        entries.push(entry);
+        if (ev.id) tools.set(ev.id, entry);
+      }
+      if (!entry) continue;
+      if (ev.title) entry.tool = ev.title;
+      if (ev.kind) entry.toolKind = ev.kind;
+      if (ev.detail) entry.detail = ev.detail;
+      if (ev.input != null) entry.text = typeof ev.input === 'string' ? ev.input : JSON.stringify(ev.input, null, 2);
+      else if (ev.detail && !entry.text) entry.text = ev.detail;
+      if (typeof ev.output === 'string') {
+        entry.output = ev.output;
+        if (ts) entry.endTs = ts;
+      }
+      if (ev.status) entry.status = ev.status;
+    }
+  }
+  return { entries: entries.filter((entry) => entry.kind === 'tool' || entry.text.trim()), model };
+}
+
 // The same feed read off a claude transcript tail: one JSON object per line.
 function peekFromTranscript(text, max = 24) {
   const entries = [];
@@ -116,4 +162,4 @@ function pulseFromTranscript(text, { truncated = false, keepMs = 2 * 3600 * 1000
   };
 }
 
-module.exports = { peekFromEvents, peekFromTranscript, pulseFromTranscript };
+module.exports = { activityFromEvents, peekFromEvents, peekFromTranscript, pulseFromTranscript };

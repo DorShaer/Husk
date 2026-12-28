@@ -24,7 +24,18 @@ The pieces, all under `src/lib/` and unit-tested with a fake child process:
 | `transcript-replay.js` | Turns a past claude or copilot session log into chat events, so a resumed session opens in Chat view with its history (only the tail of a very large log is read) |
 | `feedback-url.js` | Prefilled GitHub issue links for Report a bug and Request a feature |
 
-`main.js` wires the runtime to the `chat:*` IPC channels and gives each chat tab a shadow entry in the session table (cwd plus the pinned claude session id) so the status panel resolves the same readouts as a terminal tab. In the renderer, `chat-ui.js` paints the thread incrementally from the reducer state and `chat-md.js` renders markdown without ever using innerHTML on agent text. End-to-end coverage drives the real main-process path against `test/e2e/fixtures/fake-acp-agent.js`, a deterministic ACP agent reached through a PATH shim.
+`main.js` wires the runtime to the `chat:*` IPC channels and gives each chat tab a shadow entry in the session table (cwd plus the pinned claude session id) so the status panel resolves the same readouts as a terminal tab. In the renderer, `chat-ui.js` paints the thread incrementally from the reducer state, `chat-jobs.js` paints what a chat runs beside its replies (the `job` and `jobs` events) on top of the message box, and `chat-md.js` renders markdown without ever using innerHTML on agent text. End-to-end coverage drives the real main-process path against `test/e2e/fixtures/fake-acp-agent.js`, a deterministic ACP agent reached through a PATH shim.
+
+## Browser panel
+
+The canvas shows either the browser or the Changes, Pull request and Checks tabs. The browser shows one page per chat, painted by `src/renderer/preview.js`. There are two engines behind it:
+
+- **Local pages** are a `WebContentsView` that the main process keeps over the panel (`preview-view.js`). `app-watch.js`, `static-site.js`, `dev-script.js` and `preview-runner.js` find what a chat built and serve or start it.
+- **Websites** run in Chromium in a Docker container without a network (`docker-browser.js`). `web-pages.js` keeps one container per chat and forks `web-page.js`, which speaks the DevTools protocol and passes pictures to the panel and input back. `browser-relay.pl` runs in the container and carries the control line and the browser's connections over the container's standard input and output; `browser-line.js` is the other end and the proxy.
+
+Agents reach the page through an MCP server with three tools: `open`, `look` and `act`. The CLI starts `browser-bridge.js`, which passes lines to `browser-host.js` in the running app. `page-driver.js` carries out a call on either engine and `browser-policy.js` decides whether it needs the user's yes. `page-marker.js` and `page-marks.js` handle pointing at the page. See [browser.md](browser.md) for what the user sees.
+
+## Changes canvas
 
 The Chat page's Changes canvas (`src/renderer/chat-canvas.js`) reads working-tree status and file diffs through the existing Git IPC handlers. At the start and end of each chat turn, the renderer compares status snapshots and adds a receipt for paths that changed during that interval. For non-Git folders, `folder-changes.js` captures bounded in-memory file snapshots before sending a prompt and when the turn ends. It reports additions, edits and deletions and supplies line diffs without creating a repository. This comparison covers the last turn and is replaced by the next turn or app restart. The canvas offers Initialize Git with a folder confirmation; it creates no commit or remote. The canvas also reads the current branch's open pull request and check summaries through the GitHub IPC handlers; Fix and Explain send prompts to the active chat. It does not stage or commit files. Those actions stay on the Source page. Diff and GitHub values are rendered as text, and external check or pull-request links go through Husk's confirmation-gated URL bridge.
 
@@ -57,7 +68,8 @@ husk/
 │   └── renderer/              Single-page Electron view
 │       ├── index.html
 │       ├── app.js
-│       ├── chat-canvas.js     Changes, pull request, and checks beside a chat
+│       ├── chat-canvas.js     Changes, browser, pull request, and checks beside a chat
+│       ├── preview.js         The browser panel
 │       ├── styles.css
 │       ├── assets/            App-time assets (logo)
 │       └── vendor/            Bundled xterm.js + addons
@@ -136,6 +148,7 @@ The full `window.husk.*` API exposed through `src/preload.js`:
 | `pty` | start / write / resize / restart, plus onData / onExit subscriptions |
 | `chat` | Chat view: transportFor / start / prompt (text and images) / cancel / permission / setModel / compact / stop / list (live tabs with replay logs) / history (a past session's log as chat events) / handoff / handoffTo (move a tab to another CLI), plus onEvent / onExit |
 | `git` / `github` | Repository status, file diffs, and pull request/check data used by Source, GitHub, and the Chat Changes canvas |
+| `preview` / `browser` | The page beside a chat (address, show, go, input, survey, shot) and the state of the isolated browser (status, prepare, remove) |
 | `terminal` | defaults for the Terminal page's shell tabs |
 | `feedback` | url / open: prefilled GitHub issues for bug reports and feature requests |
 | `recap` | extract a recap line from terminal rows (in-process, no IPC) |

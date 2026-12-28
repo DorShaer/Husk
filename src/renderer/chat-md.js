@@ -48,11 +48,19 @@
   // ─── inline ────────────────────────────────────────────────────────────────
 
   // One level of balanced parentheses inside the URL, as in wiki links.
-  const RE_LINK = /\[([^\]\n]*)\]\(\s*((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\s*\)/y;
+  // The destination may also be wrapped in angle brackets, which allows spaces.
+  const RE_LINK = /\[([^\]\n]*)\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\s*\)/y;
   const RE_AUTO = /https?:\/\/[^\s<>()\[\]]+/y;
   const ESCAPABLE = '\\`*_{}[]()#+-.!|~>';
 
   function isWordChar(c) { return !!c && /[\p{L}\p{N}]/u.test(c); }
+
+  // A destination on this machine, as the path to show beside the link text.
+  function localPath(dest) {
+    let d = String(dest || '');
+    if (/^file:\/\//i.test(d)) { try { d = decodeURI(d.slice(7)); } catch (_) { d = d.slice(7); } }
+    return /^(?:\/|~\/|\.\.?\/)/.test(d) ? d : null;
+  }
 
   // Walks the text once. Each special character either opens a construct whose
   // closing delimiter is found, or falls through as plain text, so malformed
@@ -79,14 +87,22 @@
         }
         buf += fence; i += n; continue;
       }
-      if (c === '[' && depth < 3) {
-        RE_LINK.lastIndex = i;
+      // An image is a link with a leading "!"; it renders as its link.
+      const image = c === '!' && s[i + 1] === '[';
+      if ((c === '[' || image) && depth < 3) {
+        RE_LINK.lastIndex = image ? i + 1 : i;
         const m = RE_LINK.exec(s);
         if (m) {
-          const href = safeHref(m[2]);
+          const dest = m[2].replace(/^<([\s\S]*)>$/, '$1').trim();
+          const href = safeHref(dest);
+          const file = href ? null : localPath(dest);
           flush();
           if (href) inline(m[1] || href, link(href, parent), depth + 1);
-          else inline(m[1], parent, depth + 1);
+          else if (m[1] !== file) inline(m[1], parent, depth + 1);
+          if (file) {
+            if (m[1] && m[1] !== file) parent.appendChild(document.createTextNode(' '));
+            parent.appendChild(el('code', 'cmd-code', file));
+          }
           i = RE_LINK.lastIndex;
           continue;
         }

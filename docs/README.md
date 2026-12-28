@@ -8,6 +8,7 @@ Deeper reading than the project README. Pick a topic.
 | [build-from-source.md](build-from-source.md) | Step-by-step: prerequisites, clone, build, run, package, troubleshoot. |
 | [architecture.md](architecture.md) | Chat view and its three agent protocols, process model, IPC surface, packaging layout, where data lives on disk. |
 | [agents.md](agents.md) | Follow background agents in the live map, check their activity, and answer requests. |
+| [browser.md](browser.md) | The browser beside a chat: local apps, isolated websites, pointing at the page, and what an agent may open. |
 | [chat-continuation.md](chat-continuation.md) | Switch CLIs, carry conversations across agents, answer agent questions, handle context and usage warnings, and inspect turn changes. |
 | [multi-vendor-routing.md](multi-vendor-routing.md) | Choose CLI vendors and models for chats, Autopilot jobs, and workflow steps. |
 | [skills-and-prompts.md](skills-and-prompts.md) | Why skills and prompts are separate pages, the two-pane Skills browser, importing, and the curated default prompts. |

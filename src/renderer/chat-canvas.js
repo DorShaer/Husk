@@ -1,21 +1,25 @@
 (function () {
 'use strict';
 
-// The canvas beside a chat: what changed in the working tree, the branch's pull
-// request, and its checks. It reads through the same bridges the Source and
+// The canvas beside a chat: what changed in the working tree, the branch's
+// commits, its pull request, and its checks. It reads through the same bridges the Source and
 // GitHub pages use and paints diff rows through window.ScDom, so a line looks
 // the same here as it does there. Explain sends a prompt to the chat; repository
 // editing stays on Source. Initialize Git explicitly confirms the folder first.
 
+const PAGE = 'preview'; // the browser, which has the panel to itself
 const TABS = [['changes', 'Changes'], ['pr', 'Pull request'], ['checks', 'Checks']];
 const MAX_DIFF_LINES = 1500;
 const PR_POLL_MS = 60000;
+const COMMITS_FIRST = 15;
+const COMMITS_MORE = 30;
 
-const hooks = { root: () => '', send: () => false, goto: () => {}, onToggle: () => {}, onPr: () => {}, initGit: () => {} };
+const hooks = { root: () => '', since: () => Infinity, send: () => false, goto: () => {}, onToggle: () => {}, onShut: () => {}, onPr: () => {}, initGit: () => {} };
 
 const st = {
   open: false,
   tab: 'changes',
+  work: 'changes', // the tab last open of those about the chat's work
   root: '',
   branch: '',
   isRepo: true,
@@ -25,6 +29,15 @@ const st = {
   entries: [],
   rows: {},
   path: '',
+  // The commit the selected file is read from; '' is the working tree.
+  sha: '',
+  wanted: '',
+  top: '',
+  commits: [],
+  commitsMore: false,
+  commitLimit: COMMITS_FIRST,
+  commitFiles: new Map(),
+  openCommit: '',
   turnPaths: new Set(),
   changesError: '',
   folderNote: '',
@@ -74,6 +87,7 @@ function pixelsOk(p) {
   return !!p && Number.isInteger(p.width) && Number.isInteger(p.height) && p.width >= 1 && p.height >= 1 && p.width <= 1600 && p.height <= 1600
     && p.data instanceof Uint8Array && p.data.length === p.width * p.height * 4;
 }
+const WORD = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', T: 'modified' };
 const LETTER = { modified: 'M', added: 'A', deleted: 'D', renamed: 'R', copied: 'C', untracked: 'A', conflicted: 'U' };
 
 // ─── Reads ───────────────────────────────────────────────────────────────────
@@ -113,36 +127,100 @@ async function loadChanges() {
       st.entries = parsed.slice().sort((a, b) => (st.turnPaths.has(b.path) ? 1 : 0) - (st.turnPaths.has(a.path) ? 1 : 0));
     }
   }
-  if (!st.entries.some((e) => e.path === st.path)) pick(st.entries[0] ? st.entries[0].path : '');
+  st.top = repo && repo.toplevel ? String(repo.toplevel) : root;
+  await loadCommits(seq);
+  if (seq !== st.seq) return;
+  if (st.wanted) await settleWanted(seq);
+  if (seq !== st.seq) return;
+  if (st.sha ? !st.commits.some((c) => c.sha === st.sha) : !st.entries.some((e) => e.path === st.path)) pick(st.entries[0] ? st.entries[0].path : '');
   paint();
   loadDiff();
+  // A clean tree opens on what this chat just committed.
+  if (!st.path && !st.openCommit && st.commits[0] && madeHere(st.commits[0])) toggleCommit(st.commits[0].sha, true);
+}
+
+async function loadCommits(seq) {
+  let log = null;
+  if (st.isRepo && !st.changesError) {
+    try { log = await window.husk.git.log(st.top, { limit: st.commitLimit }); } catch (_) { log = null; }
+  }
+  if (seq !== st.seq) return;
+  // A branch with no commits yet has no history to read, which is not a failure.
+  st.commits = log && log.ok ? window.husk.text.parseLog(log.records || '') : [];
+  st.commitsMore = !!(log && log.ok && log.hasMore);
+}
+
+// A file asked for by path is shown where its change is now: the working tree,
+// else the newest commit that touched it.
+async function settleWanted(seq) {
+  const path = st.wanted;
+  st.wanted = '';
+  if (st.entries.some((e) => e.path === path) || !st.isRepo) { pick(path); return; }
+  let log = null;
+  try { log = await window.husk.git.log(st.top, { rel: path, limit: 1 }); } catch (_) { log = null; }
+  if (seq !== st.seq) return;
+  const commit = log && log.ok ? window.husk.text.parseLog(log.records || '')[0] : null;
+  if (!commit) return;
+  if (!st.commits.some((c) => c.sha === commit.sha)) st.commits.push(commit);
+  await readCommit(commit.sha);
+  if (seq !== st.seq) return;
+  st.openCommit = commit.sha;
+  pick(path, commit.sha);
+}
+
+async function readCommit(sha) {
+  if (st.commitFiles.has(sha)) return;
+  let res = null;
+  try { res = await window.husk.git.show(st.top, sha); } catch (_) { res = null; }
+  st.commitFiles.set(sha, res && res.ok ? { files: res.files || [], truncated: !!res.truncated } : { files: [], error: (res && res.error) || 'Could not read this commit.' });
+}
+
+async function toggleCommit(sha, pickFirst) {
+  if (st.openCommit === sha) { st.openCommit = ''; paintBody(); return; }
+  st.openCommit = sha;
+  paintBody();
+  await readCommit(sha);
+  if (st.openCommit !== sha) return;
+  const first = st.commitFiles.get(sha).files[0];
+  if (pickFirst && first) { pick(first.path, sha); paintBody(); loadDiff(); } else paintBody();
+}
+
+// Commits carry whole seconds. Like "this turn", it is a time window, not an author.
+function madeHere(c) { return c.dateMs >= Math.floor(hooks.since() / 1000) * 1000; }
+
+// The selected file, wherever it is read from.
+function selected() {
+  if (!st.sha) return st.entries.find((e) => e.path === st.path);
+  const read = st.commitFiles.get(st.sha);
+  const file = read && read.files.find((f) => f.path === st.path);
+  return file ? { path: file.path, status: WORD[file.status] || 'modified', adds: file.adds, dels: file.dels } : undefined;
 }
 
 // Selecting another file drops what was read for the last one.
-function pick(path) {
-  if (path === st.path) return;
-  st.path = path; st.diff = null; st.image = null; st.diffError = '';
+function pick(path, sha = '') {
+  if (path === st.path && sha === st.sha) return;
+  st.path = path; st.sha = sha; st.diff = null; st.image = null; st.diffError = '';
 }
 
 async function loadDiff() {
   const seq = ++st.diffSeq;
-  const entry = st.entries.find((e) => e.path === st.path);
+  const entry = selected();
   st.diff = null;
   st.image = null;
   st.diffError = '';
   if (!entry) { paintBody(); return; }
-  const side = entry.status === 'untracked' ? 'untracked' : entry.unstaged ? 'worktree' : 'index';
+  const side = st.sha ? 'commit' : entry.status === 'untracked' ? 'untracked' : entry.unstaged ? 'worktree' : 'index';
   let res = null;
-  try { res = st.isRepo ? await window.husk.git.diff(st.root, { rel: entry.path, side }) : await window.husk.folderChanges.diff(st.root, entry.path); } catch (_) { res = null; }
+  try { res = st.isRepo ? await window.husk.git.diff(st.top, { rel: entry.path, side, sha: st.sha || undefined }) : await window.husk.folderChanges.diff(st.root, entry.path); } catch (_) { res = null; }
   if (seq !== st.diffSeq) return;
   if (!res || res.ok === false) {
     st.diffError = res && res.error === 'diff too large' ? 'This diff is too large to show here.' : res && res.error || 'Could not read this diff.';
   } else {
     const parsed = res.file ? null : window.husk.text.parseDiff(res.diff || '');
     const diff = res.file || (parsed && Array.isArray(parsed.files) && parsed.files[0] ? parsed.files[0] : { hunks: [] });
-    if (!diff.hunks.length && entry.status !== 'deleted' && IMAGE_NAME.test(entry.path)) {
+    if (!st.sha && !diff.hunks.length && entry.status !== 'deleted' && IMAGE_NAME.test(entry.path)) {
       let img = null;
-      try { img = await window.husk.git.image(st.root, entry.path); } catch (_) { img = null; }
+      try { img = await window.husk.git.image(st.top, entry.path); } catch (_) { img = null; }
       if (seq !== st.diffSeq) return;
       if (img && img.ok && pixelsOk(img.pixels)) st.image = img;
       else if (img && img.note) diff.note = String(img.note);
@@ -204,7 +282,7 @@ async function loadPr() {
 function schedule() {
   if (st.timer) { clearInterval(st.timer); st.timer = 0; }
   if (!st.open) return;
-  st.timer = setInterval(() => { if (st.open && st.tab !== 'changes') loadPr(); }, PR_POLL_MS);
+  st.timer = setInterval(() => { if (st.open && (st.tab === 'pr' || st.tab === 'checks')) loadPr(); }, PR_POLL_MS);
 }
 
 // ─── Paint ───────────────────────────────────────────────────────────────────
@@ -215,7 +293,13 @@ function paint() {
   root.hidden = !st.open;
   if (!st.open) return;
   root.replaceChildren();
+  if (st.tab !== PAGE) paintTabs(root);
+  root.appendChild(h('div', 'cc-body'));
+  root.appendChild(h('div', 'cc-foot'));
+  paintBody();
+}
 
+function paintTabs(root) {
   const tabs = h('div', 'cc-tabs');
   tabs.setAttribute('role', 'tablist');
   const failing = st.pr && st.pr.checks ? st.pr.checks.failed : 0;
@@ -229,15 +313,12 @@ function paint() {
     tabs.appendChild(b);
   }
   tabs.appendChild(h('span', 'cc-grow'));
-  tabs.appendChild(button('cc-icon-btn', '↻', () => refresh(), 'Read again'));
-  const x = button('cc-icon-btn', '✕', () => close(), 'Close');
+  const mark = (name, title, run) => { const b = button('cc-icon-btn', '', run, title); b.setAttribute('aria-label', title); b.appendChild(window.HuskBrowserIcons(name, 16)); return b; };
+  tabs.appendChild(mark('reload', 'Read again', () => refresh()));
+  const x = mark('close', 'Close', () => shut());
   x.id = 'cc-close';
   tabs.appendChild(x);
   root.appendChild(tabs);
-
-  root.appendChild(h('div', 'cc-body'));
-  root.appendChild(h('div', 'cc-foot'));
-  paintBody();
 }
 
 function paintBody() {
@@ -248,7 +329,9 @@ function paintBody() {
   if (!body || !foot) return;
   body.replaceChildren();
   foot.replaceChildren();
+  body.classList.remove('is-preview');
   if (st.tab === 'changes') paintChanges(body, foot);
+  else if (st.tab === PAGE) window.HuskPreview.paint(body);
   else if (st.tab === 'pr') paintPr(body, foot);
   else paintChecks(body, foot);
 }
@@ -293,12 +376,13 @@ function paintChanges(body, foot) {
     body.appendChild(h('div', 'cc-note', st.gitMessage + ' File changes are still tracked locally.'));
     body.appendChild(gitSetupActions());
   }
-  if (!st.entries.length) { empty(body, 'Working tree is clean', 'Files the agent edits show up here as it works.'); branchFoot(foot); return; }
+  if (!st.entries.length && !st.commits.length) { empty(body, 'Working tree is clean', 'Files the agent edits show up here as it works.'); branchFoot(foot); return; }
 
+  if (!st.entries.length) body.appendChild(h('div', 'cc-clean', 'Working tree is clean'));
   const list = h('div', 'cc-files');
   for (const e of st.entries) {
     const r = st.rows[e.path] || { adds: 0, dels: 0 };
-    const row = button('cc-file' + (e.path === st.path ? ' is-on' : ''), null, () => { pick(e.path); paintBody(); loadDiff(); });
+    const row = button('cc-file' + (!st.sha && e.path === st.path ? ' is-on' : ''), null, () => { pick(e.path); paintBody(); loadDiff(); });
     row.title = e.path;
     const letter = h('span', 'cc-letter', LETTER[e.status] || 'M');
     letter.dataset.status = e.status;
@@ -308,13 +392,16 @@ function paintChanges(body, foot) {
     row.appendChild(stat(r.adds, r.dels));
     list.appendChild(row);
   }
-  body.appendChild(list);
+  if (st.entries.length) body.appendChild(list);
+  if (st.commits.length) paintCommits(body);
 
-  const entry = st.entries.find((e) => e.path === st.path);
+  const entry = selected();
   if (entry) {
-    const r = st.rows[entry.path] || { adds: 0, dels: 0 };
-    const head = h('div', 'cc-dhead', null, h('span', 'cc-dpath', entry.path), stat(r.adds, r.dels), h('span', 'cc-grow'));
-    head.appendChild(button('cc-btn', 'Explain', () => send(`Explain the change to ${entry.path} in the working tree: what it does and why.`)));
+    const commit = st.commits.find((c) => c.sha === st.sha);
+    const where = commit ? `in commit ${commit.shortSha}` : 'in the working tree';
+    const r = commit ? entry : st.rows[entry.path] || { adds: 0, dels: 0 };
+    const head = h('div', 'cc-dhead', null, h('span', 'cc-dpath', entry.path), commit ? h('span', 'cc-sha', commit.shortSha) : null, stat(r.adds, r.dels), h('span', 'cc-grow'));
+    head.appendChild(button('cc-btn', 'Explain', () => send(`Explain the change to ${entry.path} ${where}: what it does and why.`)));
     body.appendChild(head);
     const box = h('div', 'cc-diff');
     if (st.diffError) box.appendChild(h('div', 'cc-note', st.diffError));
@@ -343,6 +430,51 @@ function paintChanges(body, foot) {
     body.appendChild(box);
   }
   branchFoot(foot);
+}
+
+function when(ms) {
+  if (!ms) return '';
+  const d = new Date(ms);
+  return d.toDateString() === new Date().toDateString() ? clock(ms) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+function paintCommits(body) {
+  const box = h('div', 'cc-commits', null, h('div', 'cc-section', 'Commits'));
+  const list = h('div', 'cc-files');
+  for (const c of st.commits) {
+    const on = st.openCommit === c.sha;
+    const row = button('cc-file cc-commit' + (on ? ' is-open' : ''), null, () => toggleCommit(c.sha));
+    row.dataset.sha = c.sha;
+    row.title = [c.subject, c.body].filter(Boolean).join('\n\n');
+    row.setAttribute('aria-expanded', String(on));
+    row.appendChild(h('span', 'cc-sha', c.shortSha));
+    row.appendChild(h('span', 'cc-subject', c.subject));
+    if (madeHere(c)) row.appendChild(h('span', 'cc-turn', 'this chat'));
+    row.appendChild(h('span', 'cc-when', when(c.dateMs)));
+    list.appendChild(row);
+    if (on) paintCommitFiles(list, c);
+  }
+  if (st.commitsMore) list.appendChild(button('cc-file cc-more', 'Show older commits', () => { st.commitLimit = Math.min(200, st.commitLimit + COMMITS_MORE); loadChanges(); }));
+  box.appendChild(list);
+  body.appendChild(box);
+}
+
+function paintCommitFiles(list, c) {
+  const read = st.commitFiles.get(c.sha);
+  if (!read || !read.files.length) {
+    list.appendChild(h('div', 'cc-note', !read ? 'Reading the commit' : read.error || (c.parents.length > 1 ? 'A merge with no changes of its own.' : 'This commit changes no files.')));
+    return;
+  }
+  for (const f of read.files) {
+    const status = WORD[f.status] || 'modified';
+    const row = button('cc-file cc-in-commit' + (st.sha === c.sha && st.path === f.path ? ' is-on' : ''), null, () => { pick(f.path, c.sha); paintBody(); loadDiff(); });
+    row.title = f.path;
+    const letter = h('span', 'cc-letter', LETTER[status]);
+    letter.dataset.status = status;
+    row.append(letter, h('span', 'cc-path', f.path), stat(f.adds, f.dels));
+    list.appendChild(row);
+  }
+  if (read.truncated) list.appendChild(h('div', 'cc-note', 'Only the first files are listed. Open Source for the rest.'));
 }
 
 function branchFoot(foot) {
@@ -448,9 +580,16 @@ function send(text) {
 
 function setTab(id) {
   if (!TABS.some((t) => t[0] === id)) return;
-  st.tab = id;
+  st.tab = st.work = id;
   paint();
-  if (id === 'changes') loadChanges(); else loadPr();
+  try { hooks.onToggle(true); } catch (_) {}
+  load();
+}
+
+function load() {
+  if (st.tab === 'changes') loadChanges();
+  else if (st.tab === PAGE) paintBody();
+  else loadPr();
 }
 
 function refresh() {
@@ -458,23 +597,24 @@ function refresh() {
   const root = String(hooks.root() || '');
   if (root !== st.root) {
     // Paths noted before the first read belong to the folder about to be read.
-    if (st.root) { st.turnPaths = new Set(); st.path = ''; }
+    if (st.root) { st.turnPaths = new Set(); st.path = ''; st.sha = ''; }
+    st.commits = []; st.commitsMore = false; st.commitLimit = COMMITS_FIRST; st.commitFiles = new Map(); st.openCommit = '';
     st.root = root; st.entries = []; st.rows = {}; st.diff = null; st.image = null; st.diffSeq++;
     st.pr = null; st.prState = 'idle';
   }
-  if (st.tab === 'changes') loadChanges(); else loadPr();
+  load();
 }
 
 function open(req) {
   const r = req || {};
-  const was = st.open;
   st.open = true;
-  if (r.tab && TABS.some((t) => t[0] === r.tab)) st.tab = r.tab;
-  if (r.path) pick(String(r.path));
+  if (r.tab === PAGE) st.tab = PAGE;
+  else st.tab = st.work = TABS.some((t) => t[0] === r.tab) ? r.tab : r.path ? 'changes' : st.work;
+  if (r.path) { st.wanted = String(r.path); pick(st.wanted); }
   paint();
   refresh();
   schedule();
-  if (!was) { try { hooks.onToggle(true); } catch (_) {} }
+  try { hooks.onToggle(true); } catch (_) {}
 }
 
 function close() {
@@ -485,12 +625,18 @@ function close() {
   try { hooks.onToggle(false); } catch (_) {}
 }
 
+// Closed by the user's own hand.
+function shut() { close(); try { hooks.onShut(); } catch (_) {} }
+
 window.ChatCanvas = {
   configure(o) { Object.assign(hooks, o || {}); },
   open,
   close,
+  shut,
   toggle() { if (st.open) close(); else open({}); },
   isOpen() { return st.open; },
+  tab() { return st.open ? st.tab : ''; },
+  repaint(tab) { if (st.open && st.tab === tab) paintBody(); },
   refresh,
   readPr,
   // The paths the last turn moved, so the list can lead with them.

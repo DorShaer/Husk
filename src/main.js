@@ -25,11 +25,14 @@ try {
 
 const { shJoin } = require('./lib/shell-quote');
 const { stripAnsi } = require('./lib/strip-ansi');
+const { readJobOutput } = require('./lib/job-output');
 const { openaiModels } = require('./lib/openai-stream');
 const { turnLineMs, lastLineMatchSteps } = require('./lib/session-activity');
 const { createFileFactsCache } = require('./lib/session-cache');
-const { peekFromEvents, peekFromTranscript, pulseFromTranscript } = require('./lib/session-peek');
-const { resolveInside, isInside, realParentInside, realPathInside } = require('./lib/path-confine');
+const { activityFromEvents, peekFromEvents, peekFromTranscript, pulseFromTranscript } = require('./lib/session-peek');
+const { sessionTargets } = require('./lib/session-delete');
+const { opensAsDocument, namedAsPicture } = require('./lib/open-file');
+const { resolveInside, isInside, realParentInside, realPathInside, isRemotePath } = require('./lib/path-confine');
 const { openCommand: bgOpenCommand, controlArgs: bgControlArgs, controlFailure: bgControlFailure } = require('./lib/bg-agent-open');
 const { isLive: agentIsLive, settle: agentSettle, waitingOn: agentWaitingOn, displayNeeds: agentDisplayNeeds } = require('./lib/agent-state');
 const { createChatRuntime } = require('./lib/chat-runtime');
@@ -42,7 +45,7 @@ const { deepFirstUserMessage } = require('./lib/session-head');
 const { claudeTranscripts, drain: drainSessions, drainPaced: drainSessionsPaced, realPath: realSessionPath } = require('./lib/session-scan');
 const { createChatSessionRegistry } = require('./lib/chat-session-registry');
 const { transportFor: chatTransportFor, commandSessionId: chatCommandSessionId, untestedVersion } = require('./lib/chat-transport');
-const { transcriptToEvents } = require('./lib/transcript-replay');
+const { claudeTranscriptToEvents, transcriptToEvents } = require('./lib/transcript-replay');
 const { createTranscriptStore, transcriptId, pruneDir, writePrivate } = require('./lib/chat-transcript-store');
 const { buildHandoff } = require('./lib/handoff');
 const { issueUrl } = require('./lib/feedback-url');
@@ -404,6 +407,13 @@ const DEFAULT_CONFIG = {
   // The user's UI zoom level (Ctrl/Cmd +/-). null = the default (BASE_ZOOM).
   // See src/lib/ui-zoom.js.
   uiZoom: null,
+  // CLI commands the user chose not to see: left out of menus and session lists.
+  hiddenClis: [],
+  // What an agent that wants the browser may do: 'auto' opens it, 'ask' asks the
+  // user first, 'never' leaves agents without it.
+  browserOpen: 'auto',
+  // Model ids each CLI has answered with, newest first, by CLI name.
+  usedModels: {},
 };
 
 // The theme an install shows when its config file carries no `theme` key, so it
@@ -724,7 +734,8 @@ function appMenuTemplate() {
     // itself, and text fields handle them natively.
     { label: 'Edit', submenu: [
       { role: 'undo', registerAccelerator: false }, { role: 'redo', registerAccelerator: false }, { type: 'separator' },
-      { role: 'cut', registerAccelerator: false }, { role: 'copy' }, { role: 'paste', registerAccelerator: false }, { role: 'selectAll' },
+      { role: 'cut', registerAccelerator: false }, { role: 'copy' }, { role: 'paste', registerAccelerator: false }, { role: 'selectAll' }, { type: 'separator' },
+      { label: 'Find in chat or terminal', accelerator: process.platform === 'darwin' ? 'Cmd+F' : 'Ctrl+Shift+F', registerAccelerator: false, click: () => sendMenuCommand('find') },
     ] },
     { label: 'View', submenu: [
       // The renderer saves the route first, so the reload comes back to the same place.
@@ -828,7 +839,11 @@ function createWindow() {
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate()));
 
+  // A reloaded window builds its chats anew and asks which pages they have open.
+  mainWindow.webContents.on('did-start-navigation', (event) => { if (event.isMainFrame && !event.isSameDocument) { previewViews.hide(); for (const [key, kind] of previewKind) if (kind === 'web') webPages.watch(key, false); } });
+
   mainWindow.on('closed', () => {
+    closeAllPreviews();
     killPtyTree();
     mainWindow = null;
   });
@@ -1457,6 +1472,7 @@ function readActiveSessionStats() {
         }
       } catch (_) {}
     }
+    if (model) noteUsedModels('claude', [model]);
     // Model preference. The transcript records the model each turn ran on, so
     // it names what this session uses. settings.json holds the default for new
     // sessions; it wins only when the session has no turn yet, or when it
@@ -1765,6 +1781,8 @@ const chatRuntime = createChatRuntime({
   // Test runs shorten the handshake wait; unset in normal use.
   handshakeMs: Number(process.env.HUSK_HANDSHAKE_MS) || undefined,
   retryDelayMs: process.env.HUSK_HANDSHAKE_MS ? 100 : undefined,
+  usedModels: (command, available) => usedModelRows((config.usedModels || {})[agentBaseName(command)], available),
+  onModelUsed: (command, model) => noteUsedModels(command, [model]),
   contextWindow: (model, cwd, used) => resolveContextWindow(cwd || null, model, used || 0),
   log: (line) => { try { console.error(`[chat] ${line}`); } catch (_) {} },
 });
@@ -1812,11 +1830,38 @@ function enforceRules(tabId, event) {
   } catch (_) { return [event]; }
 }
 
+// The web app a chat writes, reported to its Preview when a turn ends.
+const appWatch = require('./lib/app-watch').createAppWatch({
+  home: HOME,
+  tracked: async (file) => (await gitOutA(['-C', path.dirname(file), 'ls-files', '--error-unmatch', '--', path.basename(file)])) !== null,
+});
+const { createBrowserPolicy, webUrl, pageHost, typedAddress } = require('./lib/browser-policy');
+const { isBrowserTool } = require('./lib/chat-events');
+const { marksContext } = require('./lib/page-marks');
+// What the browser may do for each chat.
+const browserPolicy = createBrowserPolicy({ mode: () => config.browserOpen });
+const toolKinds = new Map(); // `${tabId} ${id}` -> what a running tool call is: { kind, command }
+function watchForApp(tabId, event) {
+  if (event && event.type === 'tool') {
+    const id = `${tabId} ${event.id}`;
+    if (event.title) toolKinds.set(id, { kind: isBrowserTool(event) ? 'page' : event.kind, command: String((event.input && event.input.command) || '') });
+    const { kind, command } = toolKinds.get(id) || {};
+    if (event.status && event.status !== 'running') toolKinds.delete(id);
+    // What a page says names no address or file of this chat's.
+    if (kind === 'page') return;
+    if (kind === 'execute' && event.output) browserPolicy.printed(tabId, event.output, command);
+  }
+  appWatch.note(tabId, event);
+  if (!event || event.type !== 'turn_end') return;
+  appWatch.end(tabId).then((built) => { if (built.touched) previewEmit(tabId, { type: 'built', ...built }); }).catch(() => {});
+}
+
 function deliverChatEvent(tabId, event) {
   try { if (event && event.type === 'session' && event.sessionId) chatSessionRegistry.add(event.sessionId); } catch (_) {}
   try { brainObserve(tabId, event); } catch (_) {}
   try { const t = chatTranscripts.get(tabId); if (t) transcriptStore.append(t.id, event); } catch (_) {}
   try { countDailyUsage(tabId, event); } catch (_) {}
+  try { watchForApp(tabId, event); } catch (_) {}
   try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('chat:event', { tabId, event }); } catch (_) {}
 }
 
@@ -1953,7 +1998,8 @@ ipcMain.handle('chat:start', async (_e, { tabId, command, cwd, replay, handoff, 
   const carried = handoff ? prepareHandoff(handoff) : null;
   pendingHandoffs.delete(tabId);
   dailyTabs.set(tabId, { awaitingBaseline: !!(seed && seed.length) });
-  const res = await chatRuntime.start({ tabId, command: cmd, cwd: dir, claudeSessionId, keepLog: seed, openai: byokOpenai });
+  if (seed) { try { appWatch.learn(tabId, dir, seed); } catch (_) {} }
+  const res = await chatRuntime.start({ tabId, command: cmd, cwd: dir, claudeSessionId, keepLog: seed, openai: byokOpenai, browser: byokOpenai ? null : await browserFor(tabId) });
   if (res && !res.ok && res.compat) res.compat.version = await agentVersionAsync(cmd.split(/\s+/)[0]);
   if (res && res.ok && selected.connection === 'cli') noticeUntestedVersion(tabId, cmd).catch(() => {});
   if (res && res.ok) {
@@ -2263,8 +2309,11 @@ function brainObserve(tabId, ev) {
 
 ipcMain.handle('chat:compact', (_e, opts = {}) => chatRuntime.compact({ tabId: opts.tabId }));
 
-ipcMain.handle('chat:prompt', async (_e, { tabId, text, images } = {}) => {
+ipcMain.handle('chat:prompt', async (_e, { tabId, text, images, at } = {}) => {
   const ask = String(text || '');
+  appWatch.begin(tabId, (chatRuntime.info(tabId) || {}).cwd);
+  browserPolicy.said(tabId, ask);
+  handBack(tabId, Number(at) || Date.now());
   // A slash command is an instruction to the CLI, not a question: it must reach
   // it untouched, and it is not something to remember.
   const command = ask.trimStart().startsWith('/');
@@ -2272,8 +2321,9 @@ ipcMain.handle('chat:prompt', async (_e, { tabId, text, images } = {}) => {
   const found = command ? { hits: [], context: '' } : brain.recall(ask, { scope });
   // A handoff rides ahead of the first real prompt, once.
   const carried = command ? null : pendingHandoffs.get(tabId);
-  const context = [found.context, carried && carried.context].filter(Boolean).join('\n\n');
-  const res = await chatRuntime.prompt({ tabId, text, images, context, notice: carried ? `Continued from ${carried.from}` : '' });
+  const context = [found.context, carried && carried.context, command ? '' : marksContext(images)].filter(Boolean).join('\n\n');
+  const after = command ? marksContext(images) : '';
+  const res = await chatRuntime.prompt({ tabId, text, images, context, after, notice: carried ? `Continued from ${carried.from}` : '' });
   if (res && res.ok && carried) pendingHandoffs.delete(tabId);
   if (res && res.ok && !command) {
     const handed = found.hits.map((h) => h.id);
@@ -2384,11 +2434,14 @@ ipcMain.handle('brain:setEnabled', (_e, { on } = {}) => {
 ipcMain.handle('chat:cancel', (_e, { tabId } = {}) => chatRuntime.cancel({ tabId }));
 ipcMain.handle('chat:permission', (_e, { tabId, requestId, optionId, answers } = {}) => chatRuntime.permission({ tabId, requestId, optionId, answers }));
 ipcMain.handle('chat:allowAll', (_e, { tabId, on } = {}) => chatRuntime.allowAll({ tabId, on: !!on }));
+ipcMain.handle('chat:stopJob', (_e, { tabId, id } = {}) => chatRuntime.stopJob({ tabId, id }));
+ipcMain.handle('chat:jobOutput', (_e, { tabId, id } = {}) => readJobOutput(chatRuntime.jobFile({ tabId, id }), id));
 ipcMain.handle('openai:models', (_e, { baseUrl, apiKey } = {}) => new Promise((resolve) => {
   if (!baseUrl || typeof baseUrl !== 'string') return resolve({ ok: false, error: 'base URL required' });
   openaiModels({ baseUrl, apiKey }, (err, models) => resolve(err ? { ok: false, error: err.message } : { ok: true, models: Array.isArray(models) ? models : [] }));
 }));
 ipcMain.handle('chat:setModel', (_e, { tabId, modelId, modelName } = {}) => chatRuntime.setModel({ tabId, modelId, modelName }));
+ipcMain.handle('chat:setEffort', (_e, { tabId, effort } = {}) => chatRuntime.setEffort({ tabId, effort }));
 ipcMain.handle('chat:stop', async (_e, { tabId } = {}) => {
   pendingHandoffs.delete(tabId);
   const r = await chatRuntime.stop({ tabId });
@@ -2411,7 +2464,7 @@ ipcMain.handle('chat:stop', async (_e, { tabId } = {}) => {
 
 const Autopilot = require('./lib/autonomy');
 const AgentOneShot = require('./lib/agent-oneshot');
-const { withAutopilotArgs } = require('./lib/autopilot-args');
+const { withAutopilotArgs, runsUnasked } = require('./lib/autopilot-args');
 const AutopilotStatus = require('./lib/autopilot-status');
 const AutopilotQuestion = require('./lib/autopilot-question');
 const { applyWorkerChangesToIntegrator, applyWorkersWhenIntegratorEmpty } = require('./lib/autopilot-integrate');
@@ -2441,6 +2494,7 @@ const {
   parseModelCatalog,
   providerLabel,
   titleFromId,
+  usedModelRows,
   uniqueModels,
   fallbackModelsFor,
   isModelValueUsable,
@@ -4849,6 +4903,17 @@ function safeAgentCommandHead(agentCommand) {
   return { exe, base, args: tokens.slice(1) };
 }
 
+const USED_MODELS_MAX = 12;
+function noteUsedModels(command, ids) {
+  const name = agentBaseName(command);
+  const all = config.usedModels && typeof config.usedModels === 'object' ? config.usedModels : {};
+  const before = Array.isArray(all[name]) ? all[name] : [];
+  const fresh = [...new Set(ids)].filter((id) => !before.includes(id) && isModelValueUsable(id, name));
+  if (!fresh.length) return;
+  config = { ...config, usedModels: { ...all, [name]: [...fresh, ...before].slice(0, USED_MODELS_MAX) } };
+  saveConfig(config);
+}
+
 function savedRoutingModels(vendor) {
   const entry = config.modelRouting && typeof config.modelRouting === 'object'
     ? config.modelRouting[vendor]
@@ -5184,11 +5249,16 @@ ipcMain.handle('models:list', async (_e, opts = {}) => discoverModelCatalog({ re
 ipcMain.handle('config:get', () => {
   const seeded = seedTaskRouting(config, installedTaskVendors());
   if (seeded !== config) { config = seeded; saveConfig(config); }
-  return { ...config };
+  return shownConfig();
 });
 ipcMain.handle('config:recovery', () => configRecovery);
 // Config keys the renderer may not write.
-const CONFIG_KEYS_MAIN_OWNS = new Set(['statuslineTrust', 'background', 'scannerPath', 'trustedPublishers']);
+const CONFIG_KEYS_MAIN_OWNS = new Set(['statuslineTrust', 'background', 'scannerPath', 'trustedPublishers', 'usedModels', 'browserOwner']);
+// The config as the window sees it: without the key web pages open with.
+function shownConfig() {
+  const shown = { ...config };
+  return shown;
+}
 
 ipcMain.handle('config:set', (_e, partial) => {
   const incoming = {};
@@ -5198,7 +5268,8 @@ ipcMain.handle('config:set', (_e, partial) => {
   config = seedTaskRouting({ ...config, ...incoming }, installedTaskVendors());
   saveConfig(config);
   if (Object.prototype.hasOwnProperty.call(incoming, 'theme')) syncNativeTheme();
-  return { ...config };
+  if (Object.prototype.hasOwnProperty.call(incoming, 'browserOpen')) browserHost.changed();
+  return shownConfig();
 });
 
 // Probe well-known CLI agents on PATH so the rail's quick-switcher and the
@@ -9283,7 +9354,8 @@ function _projectsList() {
 ipcMain.handle('projects:list', () => {
   return {
     ok: true,
-    projects: _projectsList(),
+    // A project reached through a link also answers to the folder it points at.
+    projects: _projectsList().map((p) => (p && p.path ? { ...p, realPath: realSessionPath(p.path) } : p)),
     activeProjectId: config.activeProjectId || null,
   };
 });
@@ -10518,12 +10590,14 @@ async function listAllSessions(opts) {
   await sessionFacts.load();
   const primary = await listAgentSessions(opts);
   const decorate = (r, name) => (r.sessions || []).map((s) => placeSession(s, name));
+  const hiddenClis = new Set(Array.isArray(config.hiddenClis) ? config.hiddenClis : []);
   if (opts.selectedOnly === true) {
-    return { ...primary, currentRealCwd: realSessionPath(activePtyCwd), sessions: decorate(primary, primary.agent) };
+    return { ...primary, currentRealCwd: realSessionPath(activePtyCwd), sessions: hiddenClis.has(primary.agent) ? [] : decorate(primary, primary.agent) };
   }
   const sessions = [];
   let hidden = 0;
   for (const name of SESSION_LIST_AGENTS) {
+    if (hiddenClis.has(name)) continue;
     let r = null;
     try { r = name === primary.agent ? primary : await listAgentSessions({ agent: name }); } catch (_) { continue; }
     hidden += Number(r.hiddenAutopilotSessions || 0);
@@ -11137,8 +11211,9 @@ async function sessionHolder(sessionId) {
 
 ipcMain.handle('bgAgents:list', async (_e, payload = {}) => {
   const agent = activeAgentName();
-  // A CLI with no agent concept reports that it has none.
-  if (agent !== 'claude') return { ok: true, supported: false, controllable: false, agents: [], chats: [] };
+  // A CLI with no agent concept reports that it has none. A chat asking about its
+  // own agents has one, whatever CLI new chats start with.
+  if (agent !== 'claude' && !(payload && payload.fromChat)) return { ok: true, supported: false, controllable: false, agents: [], chats: [] };
   const cwd = String((payload && payload.cwd) || activePtyCwd || '').trim();
   const listed = await bgAgentRows({
     cwd,
@@ -11246,16 +11321,21 @@ ipcMain.handle('bgAgents:list', async (_e, payload = {}) => {
 const BG_PEEK_TAIL_BYTES = 192 * 1024;
 
 // The last stretch of a transcript, starting on a whole line.
-function bgReadTail(transcript) {
+const BG_ACTIVITY_TAIL_BYTES = 2 * 1024 * 1024;
+
+function bgReadTail(transcript, limit = BG_PEEK_TAIL_BYTES) {
   const fd = fs.openSync(transcript, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
   try {
     const size = fs.fstatSync(fd).size;
-    const start = Math.max(0, size - BG_PEEK_TAIL_BYTES);
-    const buf = Buffer.alloc(Math.min(size, BG_PEEK_TAIL_BYTES));
+    const start = Math.max(0, size - limit);
+    const buf = Buffer.alloc(Math.min(size, limit));
     const n = fs.readSync(fd, buf, 0, buf.length, start);
     let text = buf.toString('utf8', 0, n);
     // A mid-file start lands inside a line; drop the partial one.
-    if (start > 0) text = text.slice(text.indexOf('\n') + 1);
+    if (start > 0) {
+      const newline = text.indexOf('\n');
+      text = newline < 0 ? '' : text.slice(newline + 1);
+    }
     return { text, truncated: start > 0 };
   } finally { fs.closeSync(fd); }
 }
@@ -11280,23 +11360,25 @@ function bgPulse(transcript) {
 }
 // The feed from Husk's own record of a chat, else from the CLI's session log
 // where Husk reads one. noPreview means neither exists for this CLI.
-function peekFromChatEvents(agent, sessionId, cwd) {
+function peekFromChatEvents(agent, sessionId, cwd, activity) {
+  const summarize = activity ? activityFromEvents : peekFromEvents;
   const kept = transcriptId(agent, sessionId);
-  if (kept && transcriptStore.has(kept)) return { ok: true, ...peekFromEvents(transcriptStore.read(kept)) };
+  if (kept && transcriptStore.has(kept)) return { ok: true, ...summarize(transcriptStore.read(kept)) };
   if (agent !== 'copilot' && agent !== 'codex') return { ok: true, entries: [], model: '', empty: true, noPreview: agent !== 'claude' };
-  const hist = readSessionHistory({ agent, sessionId, cwd, tailBytes: BG_PEEK_TAIL_BYTES });
+  const hist = readSessionHistory({ agent, sessionId, cwd, tailBytes: activity ? BG_ACTIVITY_TAIL_BYTES : BG_PEEK_TAIL_BYTES });
   if (!hist.ok) return { ok: true, entries: [], model: '', empty: true };
-  return { ok: true, ...peekFromEvents(hist.events) };
+  return { ok: true, ...summarize(hist.events), truncated: hist.truncated };
 }
 
 ipcMain.handle('bgAgents:peek', (_e, payload = {}) => {
+  const activity = payload?.activity === true;
   const sessionId = String((payload && payload.sessionId) || '').trim();
   const agent = agentBaseName(String((payload && payload.agent) || 'claude'));
   const family = (agent === 'claude' || /^claude[-_]/.test(agent)) ? 'claude' : agent;
   const cwd = String((payload && payload.cwd) || '');
   if (family !== 'claude') {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{3,120}$/.test(sessionId)) return { ok: false, error: 'no session' };
-    return peekFromChatEvents(family, sessionId, cwd);
+    return peekFromChatEvents(family, sessionId, cwd, activity);
   }
   // An in-process agent has no session to look up, so it names its file. The
   // path is confined to the projects tree, which is the only place a transcript
@@ -11313,9 +11395,13 @@ ipcMain.handle('bgAgents:peek', (_e, payload = {}) => {
     if (!/^[0-9a-fA-F-]{16,}$/.test(sessionId)) return { ok: false, error: 'no session' };
     transcript = bgConversation(bgFindTranscript(sessionId, cwd), sessionId);
   }
-  if (!transcript) return named ? { ok: true, entries: [], model: '', empty: true } : peekFromChatEvents('claude', sessionId, cwd);
+  if (!transcript) return named ? { ok: true, entries: [], model: '', empty: true } : peekFromChatEvents('claude', sessionId, cwd, activity);
   let tail = null;
-  try { tail = bgReadTail(transcript); } catch (err) { return { ok: false, error: err.message }; }
+  try { tail = bgReadTail(transcript, activity ? BG_ACTIVITY_TAIL_BYTES : BG_PEEK_TAIL_BYTES); } catch (err) { return { ok: false, error: err.message }; }
+  if (activity) {
+    const events = claudeTranscriptToEvents(tail.text, { includeSidechains: !!named, unbounded: true });
+    return { ok: true, ...activityFromEvents(events), truncated: tail.truncated };
+  }
   return { ok: true, ...peekFromTranscript(tail.text) };
 });
 
@@ -11447,21 +11533,22 @@ ipcMain.handle('sessions:rename', (_e, payload = {}) => {
   return { ok: true, name };
 });
 
-// Permanently delete one or more claude session JSONL files.
-// Native confirm dialog runs in main; renderer just hands over paths.
+// Permanently delete sessions: the CLI's own record and what Husk keeps with it.
+// items: [{ path, agent, id }]. Asks natively unless the caller already did.
 ipcMain.handle('sessions:delete', async (_e, payload) => {
-  const paths = Array.isArray(payload?.paths) ? payload.paths : [];
-  if (!paths.length) return { ok: false, error: 'No sessions selected' };
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+  if (!items.length) return { ok: false, error: 'No sessions selected' };
 
-  const projectsDir = path.resolve(path.join(CLAUDE_DIR, 'projects'));
+  const roots = {
+    claude: path.join(CLAUDE_DIR, 'projects'),
+    copilot: path.join(COPILOT_DIR, 'session-state'),
+    codex: path.join(process.env.CODEX_HOME || path.join(HOME, '.codex'), 'sessions'),
+    gemini: path.join(GEMINI_DIR, 'tmp'),
+  };
   const safe = [];
-  for (const p of paths) {
-    if (typeof p !== 'string') continue;
-    const resolved = path.resolve(p);
-    // Must live under ~/.claude/projects and be a .jsonl file
-    if (!resolved.startsWith(projectsDir + path.sep)) continue;
-    if (!resolved.endsWith('.jsonl')) continue;
-    safe.push(resolved);
+  for (const it of items) {
+    const targets = it && sessionTargets({ agent: it.agent, file: it.path, id: it.id }, roots);
+    if (targets) safe.push({ path: it.path, agent: it.agent, id: String(it.id || ''), targets });
   }
   if (!safe.length) return { ok: false, error: 'No valid session paths' };
 
@@ -11475,24 +11562,67 @@ ipcMain.handle('sessions:delete', async (_e, payload) => {
       message: safe.length === 1
         ? 'Permanently delete this session?'
         : `Permanently delete ${safe.length} sessions?`,
-      detail: safe.map((p) => path.basename(p)).slice(0, 10).join('\n')
+      detail: safe.map((it) => path.basename(it.path)).slice(0, 10).join('\n')
         + (safe.length > 10 ? `\n…and ${safe.length - 10} more` : ''),
     });
     if (r.response !== 1) return { ok: false, cancelled: true };
   }
 
   const failed = [];
-  let deleted = 0;
-  for (const p of safe) {
-    try { fs.unlinkSync(p); deleted++; }
-    catch (err) { failed.push({ path: p, error: err.message }); }
+  const gone = [];
+  for (const it of safe) {
+    try {
+      for (const target of it.targets) fs.rmSync(target, { recursive: true });
+      gone.push(it.id);
+    } catch (err) { failed.push({ path: it.path, error: err.message }); continue; }
+    transcriptStore.remove(transcriptId(it.agent, it.id));
   }
-  return { ok: failed.length === 0, deleted, failed };
+  const without = (map) => Object.fromEntries(Object.entries(map && typeof map === 'object' ? map : {}).filter(([id]) => !gone.includes(id)));
+  config = { ...config, sessionNames: without(config.sessionNames), sessionFolderOf: without(config.sessionFolderOf) };
+  saveConfig(config);
+  return { ok: failed.length === 0, deleted: gone.length, failed };
 });
 
 // ─── File system actions ─────────────────────────────────────────────────────────
 
 ipcMain.handle('fs:open', (_e, p) => { if (!p) return false; shell.openPath(p); return true; });
+
+// A picture a chat's tool call names, decoded for the thread.
+ipcMain.handle('chat:image', (_e, { tabId, path: name } = {}) => {
+  const run = imageTail.then(async () => {
+    const chat = chatRuntime.info(tabId);
+    if (!chat || !chat.cwd || typeof name !== 'string' || !name || name.includes('\0') || isRemotePath(chat.cwd, name)) return { ok: false };
+    try {
+      const source = bgImage.readRegularFile(path.resolve(chat.cwd, name), bgImage.MAX_BYTES);
+      const { mime } = imagePreview.inspect(source);
+      return { ok: true, pixels: imagePreview.pixels(await imageHelper(`decodePixels(${helperArgs(source, mime, imagePreview.MAX_SIDE)})`)) };
+    } catch (_) { return { ok: false }; }
+  });
+  imageTail = run.catch(() => {});
+  return run;
+});
+function isPicture(file) {
+  try { return namedAsPicture(file, imagePreview.inspect(bgImage.readRegularFile(file, bgImage.MAX_BYTES)).format); } catch (_) { return false; }
+}
+
+// Opens a file a chat wrote in the desktop's own app for it. A file outside the
+// chat's folder, or one the desktop would run, is shown in its folder instead.
+ipcMain.handle('fs:openFromChat', async (_e, { tabId, path: name, fromRepo } = {}) => {
+  const chat = chatRuntime.info(tabId);
+  if (!chat || !chat.cwd || typeof name !== 'string' || !name || name.includes('\0')) return { ok: false, error: 'This chat is not running.' };
+  let base = chat.cwd;
+  if (fromRepo) base = String(await gitOutA(['-C', chat.cwd, 'rev-parse', '--show-toplevel']) || '').trim() || base;
+  if (isRemotePath(base, name)) return { ok: false, error: 'Husk does not open files on a network share outside this chat\'s folder.' };
+  const file = path.resolve(base, name);
+  let stat;
+  try { stat = fs.statSync(file); } catch (_) { return { ok: false, error: 'That file is no longer there.' }; }
+  if (!stat.isFile() || !(realPathInside(file, base) || isPicture(file)) || !opensAsDocument(fs.realpathSync(file), stat)) {
+    shell.showItemInFolder(file);
+    return { ok: true, revealed: true };
+  }
+  const error = await shell.openPath(file);
+  return error ? { ok: false, error } : { ok: true };
+});
 
 // Files in the agent's "context" tray (CONTEXT_DIR). Listed
 // under the Chat section in the rail so the user can see at a glance what
@@ -12635,10 +12765,12 @@ ipcMain.handle('git:show', async (_e, { root, sha } = {}) => {
     const record = gitOut(['-C', rootAbs, 'show', '--no-patch', '--format=' + SC_LOG_FORMAT, '--end-of-options', v.value, '--'], opts);
     if (record === null) return { ok: false, error: 'there is no commit by that id here' };
     const stat = gitOut(['-C', rootAbs, 'show', '--numstat', '--find-renames', '--format=', '--end-of-options', v.value, '--'], opts) || '';
+    const named = gitOut(['-C', rootAbs, 'show', '--name-status', '--no-renames', '-z', '--format=', '--end-of-options', v.value, '--'], opts) || '';
+    const kinds = new Map(Array.from(named.matchAll(/([A-Z])\0([^\0]+)\0/g), (m) => [m[2], m[1]]));
     const parsed = GitRefs.parseNumstat(stat);
     const truncated = parsed.length > SC_MAX_ENTRIES;
     const files = (truncated ? parsed.slice(0, SC_MAX_ENTRIES) : parsed).map((f) => ({
-      status: f.oldPath ? 'R' : 'M',
+      status: f.oldPath ? 'R' : kinds.get(f.path) || 'M',
       path: f.path,
       oldPath: f.oldPath,
       adds: f.adds,
@@ -13239,6 +13371,404 @@ ipcMain.handle('update:open-release', (_e, url) => {
 // Open an http(s) URL in the user's default browser. Used by the
 // terminal link click handler (xterm WebLinksAddon) and any future
 // in-renderer surface that needs to surface a clickable URL.
+// ─── Web preview ─────────────────────────────────────────────────────────────
+
+const { localUrl: previewUrl } = require('./lib/preview-url');
+const { serveFolder } = require('./lib/static-site');
+const { devScript } = require('./lib/dev-script');
+const { holdsSecret } = require('./lib/page-driver');
+const { createDockerBrowser, SAYS: BROWSER_NEEDS } = require('./lib/docker-browser');
+// Test runs point the isolated browser at a stand-in; unset in normal use.
+const webStub = process.env.HUSK_E2E === '1' ? Number(process.env.HUSK_WEB_STUB) || 0 : 0;
+const previewEmit = (key, event) => { try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('preview:event', { key, event }); } catch (_) {} };
+const previewViews = require('./lib/preview-view').createPreviewViews({
+  WebContentsView: require('electron').WebContentsView,
+  getWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
+  emit: (key, event) => previewEmit(key, { ...event, web: false }),
+  paused: (key) => previewHeld.has(key),
+  typed: (key) => typedHere(key),
+  color: cursorColor,
+});
+// The agent's cursor in the app's accent, deep enough to carry white text on any page.
+function cursorColor() {
+  const accent = themes.ACCENTS.find((a) => a.id === config.accent);
+  try { return themes.deriveAccent(accent ? accent.swatch[0] : config.accentCustom, 'light')['--accent']; } catch (_) { return ''; }
+}
+const previewRunner = require('./lib/preview-runner').createRunner({ spawn, env: () => buildAgentEnv(''), emit: (key, event) => { if (event.type === 'url') browserPolicy.own(key, event.url); previewEmit(key, event); } });
+const previewSites = new Map(); // key -> { root, file, url, close }
+function closePreview(key) {
+  previewKind.delete(key);
+  previewHeld.delete(key);
+  typedLast.delete(key);
+  previewViews.close(key);
+  webPages.close(key);
+  previewRunner.stop(key);
+  const site = previewSites.get(key);
+  if (site) { previewSites.delete(key); site.close(); }
+}
+// Ends every page. Machines get a moment to be ended before the app is gone.
+let pagesEnding = null;
+function closeAllPreviews() {
+  previewViews.closeAll();
+  previewRunner.stopAll();
+  if (webPages.count()) pagesEnding = Promise.race([webPages.closeAll(), new Promise((r) => setTimeout(r, 5000))]).finally(() => { pagesEnding = null; });
+  for (const key of [...previewSites.keys()]) closePreview(key);
+}
+app.on('before-quit', closeAllPreviews);
+app.on('will-quit', (event) => {
+  if (!pagesEnding) return;
+  event.preventDefault();
+  pagesEnding.finally(() => app.exit(0));
+});
+
+// Whether an address a chat mentioned answers, and whether what it serves is a
+// page. url is the part of it that was tried.
+ipcMain.handle('preview:probe', async (_e, { key, url: value } = {}) => {
+  const url = previewUrl(value) && browserPolicy.tries(key, previewUrl(value));
+  if (!url) return { up: false, page: false };
+  try {
+    const res = await fetch(url, { headers: { Accept: 'text/html' }, redirect: 'manual', signal: AbortSignal.timeout(4000) });
+    if (res.body) res.body.cancel().catch(() => {});
+    const page = (res.status >= 300 && res.status < 400) || /\btext\/html\b/i.test(res.headers.get('content-type') || '');
+    return { url, up: true, page: page && res.status !== 404 };
+  } catch (err) {
+    // The panel takes a certificate this computer made for itself.
+    const signed = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(String(err.cause && err.cause.code));
+    return { url, up: signed, page: signed };
+  }
+});
+// The folder a preview may run or serve: this chat's own, or one it wrote an app in.
+function previewRoot(key, root) {
+  if (appWatch.runs(key, root)) return { ok: true, root };
+  return chatFolderGate(root);
+}
+ipcMain.handle('preview:options', (_e, { key, root } = {}) => {
+  const wrote = appWatch.latest(key);
+  if (wrote.app) return { ok: true, root: wrote.app.root, command: wrote.app.command, page: '' };
+  if (wrote.page) return { ok: true, root: '', command: '', page: wrote.page };
+  const gate = chatFolderGate(root);
+  if (!gate.ok) return gate;
+  const script = devScript(gate.root);
+  const page = ['index.html', 'public/index.html', 'dist/index.html'].map((p) => path.join(gate.root, p)).find((p) => fs.existsSync(p)) || '';
+  return { ok: true, root: gate.root, command: script ? script.label : '', page };
+});
+ipcMain.handle('preview:run', (_e, { key, root } = {}) => {
+  const gate = previewRoot(key, root);
+  if (!gate.ok) return gate;
+  const script = devScript(gate.root);
+  if (!script || typeof key !== 'string') return { ok: false, error: 'This folder has no script that starts an app.' };
+  previewRunner.start(key, gate.root, script.steps);
+  return { ok: true };
+});
+// Serves a page's folder for one chat and answers with the page's address.
+async function previewSite(key, file) {
+  const dir = path.dirname(file);
+  // Folders that hold far more than one app serve only what this chat wrote.
+  const { cwd } = chatRuntime.info(key) || {};
+  const same = (a, b) => realPathInside(a, b) && realPathInside(b, a);
+  const own = !!cwd && !realPathInside(HOME, cwd) && realPathInside(dir, cwd);
+  const personal = ['desktop', 'documents', 'downloads', 'music', 'pictures', 'videos'].some((name) => { try { return same(dir, app.getPath(name)); } catch (_) { return false; } })
+    || (same(path.dirname(dir), HOME) && /^(?:desktop|documents|downloads|movies|music|pictures|public|videos)$/i.test(path.basename(dir)));
+  const shared = personal || realPathInside(HOME, dir) || same(dir, os.tmpdir()) || (!own && same(path.dirname(dir), HOME));
+  let site = previewSites.get(key);
+  if (!site || site.root !== dir) {
+    if (site) site.close();
+    site = { root: dir, ...await serveFolder(dir, shared ? (f) => appWatch.wrote(key, f) : undefined) };
+    previewSites.set(key, site);
+  }
+  site.file = file;
+  return site.url + encodeURIComponent(path.basename(file));
+}
+ipcMain.handle('preview:site', async (_e, { key, root, file } = {}) => {
+  if (typeof key !== 'string' || typeof file !== 'string' || !path.isAbsolute(file)) return { ok: false, error: 'No page to open.' };
+  if (!appWatch.wrote(key, file)) {
+    const gate = chatFolderGate(root);
+    if (!gate.ok) return gate;
+    if (!realPathInside(file, gate.root)) return { ok: false, error: 'That page is outside this chat\'s folder.' };
+  }
+  try { return { ok: true, url: await previewSite(key, file) }; } catch (_) { return { ok: false, error: 'Could not open that page.' }; }
+});
+
+// Docker gets only what it needs to be found and to find its own settings.
+const DOCKER_ENV = /^(?:PATH|HOME|DOCKER_\w+|XDG_\w+|USERPROFILE|APPDATA|LOCALAPPDATA|ProgramData|ProgramFiles|SystemRoot|windir|TEMP|TMP)$/i;
+function dockerEnv() {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => DOCKER_ENV.test(k)));
+  if (process.platform !== 'win32') env.PATH = [env.PATH, '/usr/local/bin', '/opt/homebrew/bin', path.join(HOME, '.docker', 'bin')].filter(Boolean).join(':');
+  return env;
+}
+const dockerBrowser = createDockerBrowser({ env: dockerEnv, owner: browserOwner, keep: (name, text) => writePrivate(fs, BROWSER_DIR, name, text) });
+const { createWebPages, HELD: WebPagesHeld } = require('./lib/web-pages');
+const webPages = createWebPages({
+  box: dockerBrowser, emit: (key, event) => previewEmit(key, { ...event, web: true }), stub: webStub, color: cursorColor,
+  idleMs: Number(webStub && process.env.HUSK_WEB_IDLE_MS) || undefined, beatMs: Number(webStub && process.env.HUSK_WEB_BEAT_MS) || undefined,
+  // Always the user's to answer, also in a chat that is allowed everything.
+  confirm: async (key, { label, action, key: pressed, url }) => (await chatRuntime.ask({
+    tabId: key, always: true, title: action === 'press' ? `Press ${pressed}` : action === 'choose' ? 'Choose from a menu' : 'Click a button', site: { what: 'do', name: hostOf(url), url, says: label },
+    options: [{ optionId: 'once', name: action === 'press' ? 'Press it' : action === 'choose' ? 'Choose it' : 'Click it', kind: 'allow_once' }, { optionId: 'no', name: 'Not now', kind: 'reject_once' }],
+  })) === 'once',
+});
+// A random name of this install's own, so its containers can be told from another's.
+function browserOwner() {
+  if (!config.browserOwner) { config.browserOwner = crypto.randomBytes(8).toString('hex'); saveConfig(config); }
+  return config.browserOwner;
+}
+
+const hostOf = (url) => { try { return new URL(url).host; } catch (_) { return 'this page'; } };
+const previewKind = new Map(); // key -> 'local' | 'web', whichever page the chat has open
+const pageOf = (key) => { const p = previewKind.get(key) === 'web' ? webPages : previewViews; return p.has(key) ? p : null; };
+// Chats the user has taken a local page back in: 'user' until they give it back,
+// 'typing' until their next message.
+const previewHeld = new Map();
+const typedLast = new Map(); // key -> when the user last typed on a local page
+function typedHere(key) {
+  typedLast.set(key, Date.now());
+  if (previewHeld.has(key)) return;
+  previewHeld.set(key, 'typing');
+  previewEmit(key, { type: 'held', on: true, typing: true });
+}
+function handBack(key, at) {
+  webPages.handBack(key, at);
+  if (previewHeld.get(key) !== 'typing' || at < typedLast.get(key)) return;
+  previewHeld.delete(key);
+  previewEmit(key, { type: 'held', on: false });
+}
+
+const OFF = { error: 'The user has turned the browser off for agents in Husk. They can turn it on in Preferences.' };
+const SETUP = 'The isolated browser is not set up yet. The user now sees how to set it up beside this chat. Ask them to finish that, then try again.';
+const wishes = new Map(); // key -> the last thing this chat was sent to
+async function openWeb(key, url, agent = false) {
+  const wish = {};
+  wishes.set(key, wish);
+  const wanted = () => wishes.get(key) === wish;
+  const need = webPages.has(key) ? '' : await dockerBrowser.needs();
+  if (!wanted()) throw new Error('The user went to another page meanwhile.');
+  if (need) { previewEmit(key, { type: 'setup', url, need }); throw Object.assign(new Error(SETUP), { code: 'setup' }); }
+  previewKind.set(key, 'web');
+  previewViews.hideOne(key);
+  previewEmit(key, { type: 'starting', url, agent });
+  let landed;
+  try { landed = await webPages.open(key, url, { agent }); } catch (err) {
+    if (!wanted()) throw err;
+    if (webPages.has(key)) { if (err.code !== 'held') previewEmit(key, { type: 'failed', text: err.message, web: true }); }
+    else if (err.code !== 'closed') previewEmit(key, { type: 'ended', code: err.code || 'lost', text: err.message, web: true });
+    throw err;
+  }
+  if (!wanted()) {
+    if (previewKind.get(key) !== 'web') webPages.close(key);
+    throw new Error('The user went to another page meanwhile.');
+  }
+  previewEmit(key, { type: 'opened', url, web: true, agent });
+  return landed;
+}
+
+// Asks whether an agent may open an address, naming only what Husk itself read from it.
+// note is a warning, which only the user can answer.
+async function askOpen(key, url, file, note) {
+  const web = !file && !previewUrl(url);
+  const name = file ? path.basename(file) : new URL(url).host;
+  const answer = await chatRuntime.ask({
+    tabId: key, always: !!note, title: `Open ${name}`, site: { what: 'open', name, url: file || url, web, note },
+    options: [{ optionId: 'once', name: 'Open', kind: 'allow_once' }, ...(web ? [{ optionId: 'any', name: 'Allow every site in this chat', kind: 'allow_always' }] : []), { optionId: 'no', name: 'Not now', kind: 'reject_once' }],
+  });
+  const yes = (answer === 'once' || answer === 'any') && browserPolicy.mode() !== 'never';
+  if (yes) browserPolicy.allow(key, url, answer);
+  return yes ? '' : answer === 'no' ? 'The user said no. Do not ask again; go on without the page.' : 'The user did not answer. Go on without the page, or ask them.';
+}
+
+// A chat whose commands run unasked needs the user's word before its first web page.
+const LOOSE = 'This chat runs commands without asking. Text on a web page can influence what it runs.';
+const isLoose = (key) => runsUnasked((chatRuntime.info(key) || {}).command) && !browserPolicy.told(key);
+
+async function agentOpens(key, args) {
+  const given = String(args.url || '').trim();
+  const { cwd } = chatRuntime.info(key) || {};
+  let url = given ? previewUrl(given) || webUrl(given) : '';
+  let file = '';
+  if (given && !url) return { error: 'Only public http and https addresses, and pages on this computer, can be opened.' };
+  if (!url && args.path) {
+    file = path.resolve(cwd || HOME, String(args.path).replace(/^~(?=\/)/, HOME));
+    if (!appWatch.wrote(key, file) && !(cwd && realPathInside(file, cwd))) return { error: 'Only pages in this chat\'s folder, or written in this chat, can be opened. The user can open others themselves.' };
+    if (!/\.html?$/i.test(file) || !fs.existsSync(file)) return { error: 'There is no HTML file at that path.' };
+    url = await previewSite(key, file);
+    browserPolicy.own(key, url);
+  }
+  if (!url) { previewEmit(key, { type: 'blank' }); return { text: 'The browser panel is open on its start page. Nothing is loaded in it yet.' }; }
+  const web = !previewUrl(url);
+  if (web && holdsSecret(url)) return { error: 'That address carries what looks like a key or token, so it was not opened.' };
+  const loose = web && isLoose(key);
+  let chosen = browserPolicy.named(key, url, file ? path.basename(file) : '');
+  if (loose || browserPolicy.open(key, url, file ? path.basename(file) : '') === 'ask') {
+    const refused = await askOpen(key, url, file, loose ? LOOSE : '');
+    if (refused) return { error: refused };
+    if (loose) browserPolicy.tell(key);
+    chosen = true;
+  }
+  if (pausedFor(key, 'open')) return { error: pausedFor(key, 'open') };
+  if (web) {
+    let landed;
+    try { landed = await openWeb(key, url, true); } catch (err) { return { error: err.message }; }
+    if (chosen) for (const at of browserPolicy.follows(key, url) ? [url, landed] : [url]) browserPolicy.allowSite(key, at);
+  } else {
+    wishes.delete(key);
+    const missing = await previewViews.ready(key, url);
+    if (missing) return { error: missing === 'unsaved' ? 'The page that is open has unsaved changes, so it stayed. The user can leave it from the panel.' : `Nothing answers at ${url}. Start the server and check its port.` };
+    previewKind.set(key, 'local');
+    previewEmit(key, { type: 'opened', url, site: file, agent: true });
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return agentLooks(key, {});
+}
+
+async function agentLooks(key, args) {
+  const page = pageOf(key);
+  if (!page) return { error: 'Nothing is open in the browser panel. Call open first.' };
+  const seen = await page.look(key, args);
+  // Links and redirects can lead to a website the user has not said yes to; what
+  // it holds is kept back until they do.
+  if (page === webPages) {
+    const verdict = browserPolicy.read(key, seen.url);
+    const host = pageHost(seen.url);
+    if (verdict === 'no') return browserPolicy.mode() === 'never' ? OFF : { error: 'The page is at an address that is not a public website, so it was not read. Go back, or open another.' };
+    if (verdict === 'ask') {
+      const answer = await chatRuntime.ask({
+        tabId: key, title: `Go on at ${host}`, site: { what: 'read', name: host, url: seen.url.slice(0, 2000), web: true },
+        options: [{ optionId: 'once', name: 'Go on', kind: 'allow_once' }, { optionId: 'any', name: 'Allow every site in this chat', kind: 'allow_always' }, { optionId: 'no', name: 'Not now', kind: 'reject_once' }],
+      });
+      if (answer !== 'once' && answer !== 'any') return { error: `The page is now at ${host}, and the user did not allow reading it. Go back, or ask them.` };
+      browserPolicy.allow(key, `https://${host}/`, answer);
+      return agentLooks(key, args);
+    }
+  } else {
+    const asks = previewViews.frames(key).map(previewUrl).find((url) => browserPolicy.readLocal(key, url) === 'ask');
+    if (asks) { const refused = await askOpen(key, asks, ''); return refused ? { error: refused } : agentLooks(key, args); }
+  }
+  const outside = page === webPages || previewViews.outside(key);
+  if (outside && isLoose(key)) {
+    const refused = await askOpen(key, seen.url, '', LOOSE);
+    if (refused) return { error: refused };
+    browserPolicy.tell(key);
+    return agentLooks(key, args);
+  }
+  // What a web page says has now reached the agent, so its commands ask again.
+  if (browserPolicy.mode() === 'never') return OFF;
+  if (outside && browserPolicy.readSite(key) && (chatRuntime.info(key) || {}).allowAll) {
+    chatRuntime.allowAll({ tabId: key, on: false });
+    chatRuntime.say({ tabId: key, text: 'This chat has read a web page, so commands ask again. You can allow all once more.' });
+  }
+  return seen;
+}
+
+// Why an agent may not touch the page right now, or ''.
+function pausedFor(key, name) {
+  if (pageOf(key) === webPages) return webPages.held(key) ? WebPagesHeld : '';
+  return name !== 'look' && previewHeld.has(key) ? 'The user has paused you on this page. You can still look. Ask them before trying again.' : '';
+}
+
+// One call at a time for each chat, in the order they came.
+const agentTurns = new Map(); // key -> the last call
+function browserCall(key, name, args) {
+  const turn = (agentTurns.get(key) || Promise.resolve()).then(() => browserAnswer(key, name, args));
+  const over = turn.catch(() => {}).then(() => { if (agentTurns.get(key) === over) agentTurns.delete(key); });
+  agentTurns.set(key, over);
+  return turn;
+}
+
+async function browserAnswer(key, name, args) {
+  if (browserPolicy.mode() === 'never') return OFF;
+  const paused = pausedFor(key, name);
+  if (paused) { previewEmit(key, { type: 'waiting' }); return { error: paused }; }
+  if (name === 'open') return agentOpens(key, args);
+  const page = pageOf(key);
+  if (!page) return { error: 'Nothing is open in the browser panel. Call open first.' };
+  if (name === 'look') { previewEmit(key, { type: 'agent', text: 'Looking at the page' }); return agentLooks(key, args); }
+  const url = page.where(key);
+  if (page === webPages && browserPolicy.act(key, url) !== 'yes') return agentLooks(key, {});
+  if (browserPolicy.act(key, url) === 'ask') {
+    const host = new URL(url).host;
+    const answer = await chatRuntime.ask({
+      tabId: key, title: `Use ${host}`, site: { what: 'use', name: host, url },
+      options: [{ optionId: 'once', name: 'Let it click and type', kind: 'allow_once' }, { optionId: 'no', name: 'Not now', kind: 'reject_once' }],
+    });
+    if (browserPolicy.mode() === 'never') return OFF;
+    if (answer !== 'once') return { error: 'The user did not allow clicking and typing on that page. You can still look.' };
+    browserPolicy.allow(key, url);
+    const since = pausedFor(key, name);
+    if (since) return { error: since };
+    // The answer was for the page that was open when it was asked.
+    if (page !== pageOf(key) || browserPolicy.act(key, page.where(key)) !== 'yes') return { error: 'The page changed while the user was answering. Look at it again first.' };
+  }
+  await page.act(key, args);
+  return agentLooks(key, {});
+}
+const browserHost = require('./lib/browser-host').createBrowserHost({ call: browserCall, enabled: () => browserPolicy.mode() !== 'never', version: app.getVersion() });
+const BROWSER_DIR = path.join(CONFIG_DIR, 'browser');
+try { fs.rmSync(BROWSER_DIR, { recursive: true, force: true }); } catch (_) {}
+app.on('before-quit', () => { browserHost.close(); try { fs.rmSync(BROWSER_DIR, { recursive: true, force: true }); } catch (_) {} });
+// How a chat's CLI reaches the page: the server to start, and the same as a config file.
+async function browserFor(key) {
+  try {
+    const server = await browserHost.serverFor(key);
+    const { name, ...entry } = server;
+    const file = writePrivate(fs, BROWSER_DIR, `${String(key).replace(/[^\w-]/g, '')}.json`, JSON.stringify({ mcpServers: { [name]: entry } }));
+    return { ...server, file };
+  } catch (_) { return null; }
+}
+
+// ── the panel's own requests ──
+const isKey = (key) => typeof key === 'string' && !!key;
+ipcMain.handle('preview:address', (_e, { key, typed } = {}) => {
+  const url = typedAddress(typed);
+  const web = !!url && !previewUrl(url);
+  if (url && !web && isKey(key)) { browserPolicy.own(key, url); wishes.delete(key); }
+  return { url, web };
+});
+// A website the panel opens. One the user chose is their approval of that site;
+// going back or opening a page again is not.
+ipcMain.handle('preview:web', async (_e, { key, url, chosen } = {}) => {
+  const to = webUrl(url);
+  if (!isKey(key) || !to) return { ok: false, error: 'That is not a public web address.' };
+  if (chosen) browserPolicy.allow(key, to);
+  try { await openWeb(key, to); return { ok: true }; } catch (err) { return { ok: false, code: err.code || '', error: err.message }; }
+});
+ipcMain.handle('preview:show', (_e, { key, url, rect, load } = {}) => {
+  if (!isKey(key)) return { ok: false };
+  previewKind.set(key, 'local');
+  webPages.watch(key, false);
+  return previewViews.show(key, url, rect, !!load);
+});
+// What a chat has open, for a window that was reloaded.
+ipcMain.handle('preview:current', (_e, key) => {
+  const page = pageOf(key);
+  const url = page ? page.url(key) : '';
+  if (!url) return null;
+  const site = previewSites.get(key);
+  return { url, web: page === webPages, held: page === webPages ? webPages.held(key) : previewHeld.get(key) || '', site: site && url.startsWith(site.url) ? site.file : '', running: previewRunner.status(key).running };
+});
+ipcMain.handle('preview:survey', async (_e, key) => { const page = pageOf(key); try { return page ? await page.survey(key) : null; } catch (_) { return null; } });
+ipcMain.handle('preview:shot', (_e, key) => { const page = pageOf(key); return page ? page.shot(key) : ''; });
+ipcMain.handle('preview:copy', (_e, key) => (pageOf(key) === webPages ? webPages.copy(key).catch(() => '') : ''));
+ipcMain.handle('preview:stop', async (_e, key) => { closePreview(key); return { ok: true }; });
+ipcMain.on('preview:hold', (_e, { key, on } = {}) => {
+  if (pageOf(key) === webPages) webPages.hold(key, on);
+  else { if (on) previewHeld.set(key, 'user'); else previewHeld.delete(key); previewEmit(key, { type: 'held', on: !!on }); }
+});
+ipcMain.on('preview:drop', (_e, key) => { browserHost.drop(key); closePreview(key); previewViews.drop(key); appWatch.drop(key); wishes.delete(key); browserPolicy.drop(key); });
+ipcMain.on('preview:reply', (_e, { key, ...answer } = {}) => webPages.reply(key, answer));
+ipcMain.on('preview:leaveAnyway', (_e, key) => previewViews.leaveAnyway(key));
+ipcMain.on('preview:embed', (_e, { key, host } = {}) => previewViews.embed(key, host));
+ipcMain.on('preview:focus', (_e, key) => previewViews.focus(key));
+ipcMain.on('preview:place', (_e, { key, rect } = {}) => { if (rect) previewViews.place(key, rect); });
+ipcMain.on('preview:hide', () => previewViews.hide());
+ipcMain.on('preview:go', (_e, { key, action } = {}) => { const page = pageOf(key); if (page) page.go(key, action); });
+ipcMain.on('preview:input', (_e, { key, event } = {}) => webPages.input(key, event));
+ipcMain.on('preview:size', (_e, { key, ...size } = {}) => webPages.size(key, size));
+ipcMain.on('preview:watch', (_e, { key, on } = {}) => webPages.watch(key, !!on));
+ipcMain.on('preview:drawn', (_e, key) => webPages.drawn(key));
+
+ipcMain.handle('browser:status', async () => { const need = await dockerBrowser.needs(); return { need, says: BROWSER_NEEDS[need] || '', alone: dockerBrowser.alone() }; });
+ipcMain.handle('browser:prepare', async () => { try { await dockerBrowser.prepare(); return { ok: true }; } catch (err) { return { ok: false, error: err.message }; } });
+ipcMain.handle('browser:remove', async () => { await webPages.closeAll('off'); await dockerBrowser.remove(); return { ok: true }; });
+
 ipcMain.handle('urls:openExternal', async (_e, url) => {
   if (typeof url !== 'string') return { ok: false, error: 'invalid url' };
   if (!/^https?:\/\//i.test(url)) return { ok: false, error: 'unsupported scheme' };
@@ -13353,7 +13883,7 @@ if (!gotLock) {
     // Exit hard. app.quit()'s graceful teardown waits for the GPU and renderer
     // processes to exit, which on a real compositor can hang and leave the main
     // process alive with no window. app.exit() terminates immediately.
-    app.exit(0);
+    if (pagesEnding) pagesEnding.finally(() => app.exit(0)); else app.exit(0);
   });
   app.on('before-quit', () => { killPtyTree(); stopStatuslineRefresh(); stopUsageRefresh(); stopAutoUpdater(); });
   app.on('will-quit', () => { killPtyTree(); });

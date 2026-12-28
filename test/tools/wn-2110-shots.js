@@ -5,9 +5,9 @@
 //
 //   node test/tools/wn-2110-shots.js [outDir]
 //
-// Seeds a believable workspace in a throwaway HOME — a project, a saved
+// Seeds a believable workspace in a throwaway HOME (a project, a saved
 // workflow with a month of run history, a fleet of background agents, an MCP
-// server repository — launches the real app in the light theme and captures
+// server repository), launches the real app in the light theme and captures
 // the six surfaces the slides describe:
 //
 //   wn-2110-export     the Export sheet over the workflows grid
@@ -286,7 +286,7 @@ async function main() {
     const win = await app.firstWindow({ timeout: 30_000 });
     // No resize: on this display a shrunk window letterboxes inside its old
     // compositor frame (fractional scaling), so the natural size is the one
-    // that fills the capture — it is also what the 2.10.0 set was shot at.
+    // that fills the capture; it is also what the 2.10.0 set was shot at.
     await win.waitForLoadState('domcontentloaded');
     await win.waitForFunction(() => typeof setPage === 'function', null, { timeout: 20_000 });
     await win.waitForTimeout(1800);

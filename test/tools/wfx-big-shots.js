@@ -61,7 +61,7 @@ function makeBigWorkflow() {
     link('synth', a); link(a, b);
   });
 
-  // Stage 4: the review wall — eight reviewers in parallel.
+  // Stage 4: the review wall: eight reviewers in parallel.
   const wall = ['Correctness', 'Security', 'Performance', 'Migrations', 'API shape', 'Docs', 'Accessibility', 'Licensing'];
   wall.forEach((name, i) => {
     const id = `rv-${i}`;
@@ -74,7 +74,7 @@ function makeBigWorkflow() {
     'Every review is attached. Quote each verdict literally. Answer SHIP or HOLD and nothing else.');
   wall.forEach((_, i) => link(`rv-${i}`, 'gate'));
 
-  // Stage 6: staging, canary, ship — and the rollback branch off canary.
+  // Stage 6: staging, canary, ship, and the rollback branch off canary.
   add('staging', 'Deploy to staging', 'copilot', COL * 7, ROW * 2.3);
   add('canary', 'Canary: 5% for an hour', 'codex', COL * 8, ROW * 2.3);
   add('ship', 'Ship to everyone', 'claude', COL * 9, ROW * 1.6);

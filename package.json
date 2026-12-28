@@ -1,11 +1,11 @@
 {
   "name": "husk",
-  "version": "2.15.0",
+  "version": "2.16.0",
   "description": "A desktop home for your CLI agents. Adds chat and session history for Claude Code, Copilot CLI, Codex, Gemini CLI and Kiro, with a real terminal for Aider and other CLIs.",
   "main": "src/main.js",
   "license": "Elastic-2.0",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.22.2"
   },
   "author": "Dor Shaer",
   "homepage": "https://github.com/DorShaer/Husk",
@@ -45,7 +45,10 @@
   },
   "overrides": {
     "js-yaml": "^4.3.1",
-    "minimatch@>=7.0.0 <11.0.1": "11.0.1"
+    "node-gyp@<13.0.0": "13.2.0",
+    "minimatch@>=7.0.0 <11.0.8": "11.0.28",
+    "semver@>=7.0.0 <7.8.6": "7.8.6",
+    "tar@<8.0.2": "8.2.3"
   },
   "build": {
     "appId": "com.husk.app",
@@ -67,7 +70,9 @@
       "!src/renderer/assets/wn-2110-*.png",
       "!src/renderer/assets/wn-2120-*.png",
       "!src/renderer/assets/whatsnew-*.png",
+      "!src/renderer/assets/wn-2130-*.png",
       "!src/renderer/assets/wn-2140-*.png",
+      "!src/renderer/assets/wn-2150-*.webp",
       "!**/node_modules/officeparser/dist/officeparser.browser*",
       "!**/node_modules/tesseract.js/**",
       "!**/node_modules/tesseract.js-core/**",

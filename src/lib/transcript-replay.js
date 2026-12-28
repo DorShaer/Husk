@@ -24,6 +24,7 @@ const MAX_EVENTS = 4000;
 const MAX_TEXT = 400000;
 
 const { withoutContext } = require('./brain');
+const { labelsIn } = require('./page-marks');
 
 function str(v) { return v === null || v === undefined ? '' : String(v); }
 
@@ -70,6 +71,12 @@ function systemTurnStatus(o, text) {
   return '';
 }
 
+// The user's words, with a label for each thing they pointed at on a page.
+function userEvent(raw) {
+  const labels = labelsIn(raw);
+  return Object.assign({ type: 'user', text: withoutContext(raw) }, labels.length ? { images: labels.map((label) => ({ label })) } : {});
+}
+
 function blockText(content) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -102,14 +109,14 @@ function parseLines(raw) {
 
 // ─── claude ──────────────────────────────────────────────────────────────────
 
-function claudeTranscriptToEvents(raw) {
+function claudeTranscriptToEvents(raw, { includeSidechains = false, unbounded = false } = {}) {
   const events = [];
   let turnOpen = false;
   let model = null;
   const endTurn = () => { if (turnOpen) { events.push({ type: 'turn_end', stopReason: 'end_turn' }); turnOpen = false; } };
   for (const o of parseLines(raw)) {
     if (!o || typeof o !== 'object') continue;
-    if (o.isSidechain || o.isMeta) continue;
+    if ((!includeSidechains && o.isSidechain) || o.isMeta) continue;
     if (o.type !== 'user' && o.type !== 'assistant') continue;
     const msg = o.message || {};
     const content = msg.content;
@@ -124,7 +131,7 @@ function claudeTranscriptToEvents(raw) {
       if (typeof content === 'string') {
         if (!content.trim()) continue;
         endTurn();
-        events.push(Object.assign({ type: 'user', text: withoutContext(content) }, timestampField(o)));
+        events.push(Object.assign(userEvent(content), timestampField(o)));
         turnOpen = true;
         continue;
       }
@@ -141,11 +148,11 @@ function claudeTranscriptToEvents(raw) {
       }
       const results = content.filter((c) => c && c.type === 'tool_result');
       for (const r of results) {
-        events.push({ type: 'tool', id: str(r.tool_use_id), status: r.is_error ? 'error' : 'done', output: blockText(r.content) });
+        events.push(Object.assign({ type: 'tool', id: str(r.tool_use_id), status: r.is_error ? 'error' : 'done', output: blockText(r.content) }, unbounded ? timestampField(o) : {}));
       }
       if (texts.length) {
         endTurn();
-        events.push(Object.assign({ type: 'user', text: withoutContext(texts.map((c) => str(c.text)).join('\n')) }, timestampField(o)));
+        events.push(Object.assign(userEvent(texts.map((c) => str(c.text)).join('\n')), timestampField(o)));
         turnOpen = true;
       }
       continue;
@@ -158,11 +165,11 @@ function claudeTranscriptToEvents(raw) {
       if (!b || typeof b !== 'object') continue;
       if (b.type === 'text' && str(b.text).trim()) events.push(Object.assign({ type: 'text_final', text: str(b.text) }, timestampField(o)));
       else if (b.type === 'thinking' && str(b.thinking).trim()) { events.push({ type: 'thought', text: str(b.thinking) }); events.push({ type: 'block_end' }); }
-      else if (b.type === 'tool_use') events.push({ type: 'tool', id: str(b.id), title: str(b.name), kind: kindForTool(b.name), status: 'running', detail: toolDetail(b.name, b.input), input: b.input });
+      else if (b.type === 'tool_use') events.push(Object.assign({ type: 'tool', id: str(b.id), title: str(b.name), kind: kindForTool(b.name), status: 'running', detail: toolDetail(b.name, b.input), input: b.input }, unbounded ? timestampField(o) : {}));
     }
   }
   endTurn();
-  return bound(events);
+  return unbounded ? events : bound(events);
 }
 
 // ─── copilot ─────────────────────────────────────────────────────────────────
@@ -181,7 +188,7 @@ function copilotEventsToEvents(raw) {
       case 'user.message':
         if (!str(d.content).trim()) break;
         endTurn();
-        events.push(Object.assign({ type: 'user', text: withoutContext(d.content) }, timestampField(o, d)));
+        events.push(Object.assign(userEvent(d.content), timestampField(o, d)));
         turnOpen = true;
         break;
       case 'assistant.turn_start':
@@ -229,6 +236,71 @@ function copilotEventsToEvents(raw) {
   return bound(events);
 }
 
+// Codex runs its tools from a script (`text(await tools.exec_command({cmd:...}))`)
+// under one call named `exec`. These name the tool the script reaches for and
+// the argument a reader recognises it by.
+const CODEX_TOOLS = {
+  exec_command: { title: 'Shell', kind: 'execute', keys: [/\bcmd\s*:\s*/], field: 'command' },
+  write_stdin: { title: 'Shell', kind: 'execute', keys: [/\bchars\s*:\s*/], empty: 'wait for output' },
+  view_image: { title: 'View image', kind: 'read', keys: [/\bpath\s*:\s*/], field: 'path' },
+  web__run: { title: 'Web search', kind: 'fetch', keys: [/\bq\s*:\s*/, /\bref_id\s*:\s*/] },
+};
+
+// The JS string literal that opens at s[i], unescaped; '' when there is none.
+function jsStringAt(s, i) {
+  const q = s[i];
+  if (q !== '`' && q !== '"' && q !== "'") return '';
+  let out = '';
+  for (let j = i + 1; j < s.length; j++) {
+    const c = s[j];
+    if (c === q) break;
+    if (c !== '\\') { out += c; continue; }
+    const n = str(s[++j]);
+    out += n === 'n' ? '\n' : n === 't' ? '\t' : n;
+  }
+  return out;
+}
+
+function oneLine(v) {
+  const s = str(v).replace(/\s+/g, ' ').trim();
+  return s.length > 160 ? s.slice(0, 157) + '...' : s;
+}
+
+function codexScriptTool(script) {
+  const call = /\btools\.([A-Za-z_]\w*)\s*\(/.exec(script);
+  const spec = call && CODEX_TOOLS[call[1]];
+  if (!call) return { title: 'Script', kind: 'execute', detail: oneLine(script), input: script };
+  if (!spec) return { title: call[1], kind: 'other', detail: oneLine(script.slice(call.index + call[0].length)), input: script };
+  let value = '';
+  for (const key of spec.keys) {
+    const m = key.exec(script.slice(call.index));
+    if (m) { value = jsStringAt(script, call.index + m.index + m[0].length); break; }
+  }
+  return { title: spec.title, kind: spec.kind, detail: oneLine(value) || spec.empty || '', input: spec.field && value ? { [spec.field]: value } : script };
+}
+
+// A script's result is a list of parts: a wall-time header, then what each
+// tool printed, either bare or wrapped in a JSON envelope with the exit code.
+function codexOutput(output) {
+  if (typeof output === 'string') return { output };
+  if (!Array.isArray(output)) return { output: JSON.stringify(output || '') };
+  const parts = [];
+  let failed = false;
+  for (const c of output) {
+    if (!c) continue;
+    if (c.type === 'input_image') { parts.push('[image]'); continue; }
+    const text = str(c.text);
+    if (/^Script completed\nWall time [\d.]+ seconds\n(?:Output:\n)?$/.test(text)) continue;
+    let o = null;
+    if (text.startsWith('{')) { try { o = JSON.parse(text); } catch (_) {} }
+    if (o && typeof o.output === 'string') {
+      if (typeof o.exit_code === 'number' && o.exit_code !== 0) failed = true;
+      parts.push(o.output);
+    } else parts.push(text);
+  }
+  return { output: parts.join('\n').trimEnd(), failed };
+}
+
 // Codex rollouts include response items and UI events for the same messages.
 // Read response items when present so the conversation is not shown twice.
 function codexTranscriptToEvents(raw) {
@@ -242,10 +314,10 @@ function codexTranscriptToEvents(raw) {
     if (role === 'user') {
       // Codex records its instruction/environment preamble as user messages.
       if (/^\s*<(?:environment_context|permissions instructions|turn_aborted|user_instructions)(?:\s|>)/.test(text) || text.startsWith('# AGENTS.md instructions')) return;
-      text = withoutContext(text);
-      if (!text.trim()) return;
+      const said = userEvent(text);
+      if (!said.text.trim()) return;
       endTurn();
-      events.push(Object.assign({ type: 'user', text }, timestampField(row)));
+      events.push(Object.assign(said, timestampField(row)));
     } else {
       if (!turnOpen) events.push({ type: 'turn_start' });
       events.push(Object.assign({ type: 'text_final', text }, timestampField(row)));
@@ -263,11 +335,15 @@ function codexTranscriptToEvents(raw) {
         message(p.role, text, row);
       } else if (p.type === 'function_call' || p.type === 'custom_tool_call') {
         let input = p.arguments || p.input;
+        if (p.name === 'exec' && typeof input === 'string') {
+          events.push(Object.assign({ type: 'tool', id: str(p.call_id), status: 'running' }, codexScriptTool(input)));
+          continue;
+        }
         if (typeof input === 'string') { try { input = JSON.parse(input); } catch (_) {} }
         events.push({ type: 'tool', id: str(p.call_id), title: str(p.name), kind: kindForTool(p.name), status: 'running', input, detail: toolDetail(p.name, input) });
       } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
-        const output = typeof p.output === 'string' ? p.output : JSON.stringify(p.output || '');
-        events.push({ type: 'tool', id: str(p.call_id), status: 'done', output });
+        const { output, failed } = codexOutput(p.output);
+        events.push({ type: 'tool', id: str(p.call_id), status: failed ? 'error' : 'done', output });
       }
     } else if (row.type === 'event_msg') {
       if (!hasMessages && p.type === 'user_message') message('user', str(p.message), row);

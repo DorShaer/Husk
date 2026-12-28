@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { withAutopilotArgs } = require('../../src/lib/autopilot-args');
+const { withAutopilotArgs, runsUnasked } = require('../../src/lib/autopilot-args');
 
 test('adds no-ask/autonomous flags for supported Autopilot agents', () => {
   assert.deepEqual(withAutopilotArgs('claude', []), ['--permission-mode', 'bypassPermissions']);
@@ -31,4 +31,13 @@ test('normalizes executable paths and extensions', () => {
   assert.deepEqual(withAutopilotArgs('/usr/local/bin/copilot', []), ['--no-ask-user', '--allow-all']);
   assert.deepEqual(withAutopilotArgs('C:\\tools\\aider.cmd', []), ['--yes-always', '--auto-accept-architect']);
   assert.deepEqual(withAutopilotArgs('/home/me/.local/bin/kiro-cli', []), ['chat', '--trust-all-tools']);
+});
+
+test('a CLI that runs its commands without asking is known by its flags', () => {
+  for (const cli of ['claude', 'copilot', 'gemini', 'aider', 'codex', 'kiro-cli']) {
+    assert.equal(runsUnasked(cli), false, cli);
+    assert.equal(runsUnasked([cli, ...withAutopilotArgs(cli)].join(' ')), true, cli);
+  }
+  for (const line of ['claude --dangerously-skip-permissions', 'claude --permission-mode=bypassPermissions', 'gemini -y', 'gemini --approval-mode=yolo', 'codex --full-auto', 'codex -s danger-full-access', 'codex -sdanger-full-access', 'codex -anever', 'codex --config=approval_policy=never', 'codex -c sandbox_mode=danger-full-access', 'copilot --allow-all=true', "codex -c 'approval_policy=\"never\"'"]) assert.equal(runsUnasked(line), true, line);
+  for (const line of ['', 'claude --permission-mode plan', 'gemini --approval-mode default', '/opt/yolo/claude --model opus', 'codex -a on-request']) assert.equal(runsUnasked(line), false, line);
 });

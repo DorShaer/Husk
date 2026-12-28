@@ -717,7 +717,7 @@ test('the graph holds in the light theme', async () => {
 });
 
 // The three states are separated against the field the graph is drawn on. That
-// field no longer moves with the theme, so the separation lands on the same
+// field is the same in every theme, so the separation lands on the same
 // three colours everywhere and a run reads as a run in every one of them.
 test('every theme separates the three states on its own field', async () => {
   const readStates = async (theme) => {

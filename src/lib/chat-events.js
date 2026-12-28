@@ -11,15 +11,15 @@
 // an immutable thread state the renderer paints.
 //
 // Chat events:
-//   { type: 'session', sessionId, model?, modes?, commands?, models? { current, available: [{ id, name }] } }
+//   { type: 'session', sessionId, model?, effort?, modes?, commands?, models? { current, available: [{ id, name, resolved?, efforts? }] } }
 //   { type: 'turn_start' }
-//   { type: 'user', text, images? [{ mimeType, data? }], at? }  the user's prompt (renderer-side)
+//   { type: 'user', text, images? [{ mimeType?, data?, label?, thumb? }], at? }  the user's prompt (renderer-side)
 //   { type: 'text', text, at? }                  append to the open assistant text
 //   { type: 'text_final', text, at? }            replace the open text (claude full message)
 //   { type: 'block_end' }                        close the open text/thought block
 //   { type: 'thought', text }                    append to the open thought block
 //   { type: 'tool', id, title?, kind?, status?, detail?, input?, output?, diffs?, locations? }
-//   { type: 'permission', requestId, toolCallId?, title, detail?, input?, options: [{ optionId, name, kind }] }
+//   { type: 'permission', requestId, toolCallId?, title, detail?, input?, options: [{ optionId, name, kind }], site? { name, url } }   site: Husk's own question about a page
 //   { type: 'permission_resolved', requestId, optionId }
 //   { type: 'allow_all', on }                    every approval is being answered for the user
 //   { type: 'plan', entries: [{ content, status, priority }] }
@@ -36,9 +36,13 @@
 //   { type: 'error', text }
 //   { type: 'changes', files: [{ path, status, adds, dels }], adds, dels }   working-tree files that moved during the turn
 //   { type: 'pr', number, title, url, checks: { total, failed, pending, state } }   the branch's pull request
+//   { type: 'job', id, run?, start?, status?, title?, kind?, background?, doing?, steps?, tokens?, note?, at? }
+//       work that runs beside the reply. start opens a run of it; every later event carries only what changed.
+//       kind: agent | command | workflow | monitor | tool | task; status: running | done | error | stopped
+//   { type: 'jobs', live: [{ id, run?, title, kind }], gone?, at? }   all that runs in the background now; gone: the agent has left
 //
 // Thread state:
-//   { items: [], turnOpen: bool, sessionId, model, commands, modes, pending: [requestId] }
+//   { items: [], turnOpen: bool, sessionId, model, commands, modes, pending: [requestId], jobs: [] }
 // Item kinds: user | text | thought | tool | permission | plan | meta
 
 const TOOL_STATUS = { pending: 'running', in_progress: 'running', completed: 'done', failed: 'error' };
@@ -203,7 +207,7 @@ function normalizeClaudeEvent(ev) {
         }];
       }
       if (ev.subtype === 'informational' && ev.content) return [{ type: 'status', text: str(ev.content) }];
-      return [];
+      return normalizeClaudeJob(ev);
     }
     case 'stream_event': {
       const e = ev.event || {};
@@ -272,6 +276,9 @@ function normalizeClaudeEvent(ev) {
       return out;
     }
     case 'result':
+      // Several endings answered in one reply still give a result each; only the
+      // last one closes a turn.
+      if (ev.num_turns === 0 && !ev.is_error && ev.origin && ev.origin.kind === 'task-notification') return [];
       return [{
         type: 'turn_end',
         stopReason: ev.is_error ? 'error' : str(ev.stop_reason || ev.subtype || 'end_turn'),
@@ -281,6 +288,50 @@ function normalizeClaudeEvent(ev) {
         usage: ev.usage || undefined,
         text: ev.is_error && ev.result ? str(ev.result) : undefined,
       }];
+    default:
+      return [];
+  }
+}
+
+// What claude runs beside its replies, by its own names for it.
+const JOB_KIND = { local_agent: 'agent', in_process_teammate: 'agent', remote_agent: 'agent', local_bash: 'command', local_workflow: 'workflow', monitor_mcp: 'monitor', monitor_ws: 'monitor', mcp_task: 'tool' };
+const JOB_STATUS = { pending: 'running', running: 'running', paused: 'running', completed: 'done', failed: 'error', killed: 'stopped', stopped: 'stopped' };
+const oneLine = (v, max) => { const s = str(v).replace(/\s+/g, ' ').trim(); return s.length > max ? s.slice(0, max - 1) + '…' : s; };
+
+function normalizeClaudeJob(ev) {
+  if (ev.subtype === 'background_tasks_changed') {
+    const live = (Array.isArray(ev.tasks) ? ev.tasks : []).filter((t) => t && t.task_id && !t.ambient);
+    return [{ type: 'jobs', live: live.map((t) => ({ id: str(t.task_id), run: str(t.run_id), title: oneLine(t.description, 200), kind: JOB_KIND[t.task_type] || 'task' })) }];
+  }
+  // The CLI's own housekeeping is nobody's work.
+  if (!ev.task_id || ev.ambient || ev.skip_transcript) return [];
+  const job = { type: 'job', id: str(ev.task_id) };
+  if (ev.run_id) job.run = str(ev.run_id);
+  const used = ev.usage && typeof ev.usage === 'object' ? ev.usage : {};
+  if (used.tool_uses > 0) job.steps = Number(used.tool_uses);
+  if (used.total_tokens > 0) job.tokens = Number(used.total_tokens);
+  switch (ev.subtype) {
+    case 'task_started':
+      return [Object.assign(job, {
+        start: true, status: 'running', title: oneLine(ev.description, 200), kind: JOB_KIND[ev.task_type] || 'task',
+        // An older CLI says nothing of where a command runs; the live list tells then.
+        background: ev.is_backgrounded === undefined ? ev.task_type !== 'local_bash' : !!ev.is_backgrounded,
+        ...(ev.tool_use_id ? { toolId: str(ev.tool_use_id) } : {}),
+      })];
+    case 'task_progress': {
+      const doing = oneLine(ev.summary || ev.description, 200);
+      return [Object.assign(job, doing ? { doing } : {}, ev.last_tool_name ? { tool: oneLine(ev.last_tool_name, 60) } : {})];
+    }
+    case 'task_updated': {
+      const patch = ev.patch && typeof ev.patch === 'object' ? ev.patch : {};
+      if (JOB_STATUS[patch.status]) job.status = JOB_STATUS[patch.status];
+      if (patch.description) job.title = oneLine(patch.description, 200);
+      if (patch.is_backgrounded !== undefined) job.background = !!patch.is_backgrounded;
+      if (patch.error) job.note = oneLine(patch.error, 300);
+      return [job];
+    }
+    case 'task_notification':
+      return [Object.assign(job, { status: JOB_STATUS[ev.status] || 'done' }, ev.summary ? { note: oneLine(ev.summary, 300) } : {})];
     default:
       return [];
   }
@@ -327,7 +378,7 @@ function kindForTool(name) {
 // ─── reducer ─────────────────────────────────────────────────────────────────
 
 function emptyThread() {
-  return { items: [], turnOpen: false, sessionId: null, model: null, commands: [], modes: null, title: null, usage: null, billing: null, models: null, pending: [], seq: 0 };
+  return { items: [], turnOpen: false, sessionId: null, model: null, commands: [], modes: null, title: null, usage: null, billing: null, models: null, effort: null, pending: [], jobs: [], seq: 0 };
 }
 
 function lastItem(state) { return state.items.length ? state.items[state.items.length - 1] : null; }
@@ -368,6 +419,103 @@ function closeOpen(state) {
   return state;
 }
 
+// ─── what runs beside the reply ──────────────────────────────────────────────
+
+const JOBS_KEEP = 60;
+const JOB_NAMES = { agent: ['agent', 'agents'], command: ['command', 'commands'], workflow: ['workflow', 'workflows'], monitor: ['monitor', 'monitors'], tool: ['tool', 'tools'], task: ['task', 'tasks'] };
+const JOB_ENDS = { done: 'finished in', error: 'failed after', stopped: 'stopped after', ended: 'ended after' };
+
+// The jobs a person is shown: everything in the background, and any agent the
+// reply is waiting for. A command the reply waits for has its own line already.
+const isShown = (j) => j.background || j.kind === 'agent';
+function shownJobs(state) { return ((state && state.jobs) || []).filter(isShown); }
+function runningJobs(state) { return shownJobs(state).filter((j) => j.status === 'running'); }
+
+// "2 agents and 1 command"
+function jobsLabel(jobs) {
+  const parts = Object.keys(JOB_NAMES).map((kind) => [jobs.filter((j) => j.kind === kind).length, JOB_NAMES[kind]]).filter(([n]) => n).map(([n, [one, many]]) => `${n} ${n === 1 ? one : many}`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] || '';
+}
+
+function jobTime(ms) {
+  const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}m ${s % 60}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+// Why a job failed, without the name and the verdict its report opens with.
+function jobFault(note) { return oneLine(str(note).replace(/^[\w ]+ ".*" (?:failed|was stopped|stopped|completed|finished)(?: with)?[:.]? */i, ''), 160); }
+
+// Running jobs always stay; of the ended ones the latest do.
+function keepJobs(jobs) {
+  const spare = jobs.length - JOBS_KEEP;
+  if (spare <= 0) return jobs;
+  const drop = new Set(jobs.filter((j) => j.status !== 'running').slice(0, spare));
+  return jobs.filter((j) => !drop.has(j));
+}
+
+// The quiet line a job leaves in the thread. Text that is still being written
+// stays in one piece, so the line goes in ahead of it.
+function noteJobEnd(state, job) {
+  const fault = job.status === 'error' ? jobFault(job.note) : '';
+  const item = { kind: 'meta', job: job.status, jobId: job.id, isError: false, text: `${job.title} · ${JOB_ENDS[job.status]} ${jobTime(job.endedAt - job.startedAt)}${fault ? ` · ${fault}` : ''}` };
+  const last = lastItem(state);
+  if (!last || !last.open) return appendItem(state, item);
+  const seq = state.seq + 1;
+  return withItems(state, state.items.slice(0, -1).concat([Object.assign({ key: 'i' + seq }, item), last]), { seq });
+}
+
+function reduceJob(s, event) {
+  const jobs = s.jobs || [];
+  const old = jobs.find((j) => j.id === event.id);
+  // Word of an earlier run, or of something never announced.
+  if (old ? event.run && old.run && event.run < old.run : !event.start) return s;
+  const patch = {};
+  for (const k of ['run', 'title', 'kind', 'background', 'toolId', 'doing', 'tool', 'steps', 'tokens', 'note']) if (event[k] !== undefined && event[k] !== '') patch[k] = event[k];
+  const live = !!old && old.status === 'running';
+  if (event.start && !live) {
+    const job = Object.assign({ id: event.id, title: JOB_NAMES[event.kind || 'task'][0], kind: 'task', status: 'running', startedAt: event.at }, patch);
+    // What ended earlier leaves the list when something new begins.
+    const rest = jobs.some((j) => j.status === 'running') ? jobs.filter((j) => j !== old) : [];
+    return Object.assign({}, s, { jobs: keepJobs(rest.concat([job])) });
+  }
+  const over = !!event.status && event.status !== 'running';
+  if (over) patch.status = event.status;
+  if (over && live) patch.endedAt = event.at;
+  const job = Object.assign({}, old, patch);
+  const next = Object.assign({}, s, { jobs: jobs.map((j) => (j === old ? job : j)).filter((j) => j.status === 'running' || isShown(j)) });
+  if (!job.background) return next;
+  if (over && live) return noteJobEnd(next, job);
+  // The reason for a failure can come after the word of it.
+  const fault = job.status === 'error' && event.note && !old.note ? jobFault(event.note) : '';
+  const at = fault ? findLastIndex(next.items, (it) => it.jobId === job.id && it.job === 'error') : -1;
+  return at === -1 ? next : withItems(next, next.items.map((it, i) => (i === at ? Object.assign({}, it, { text: `${it.text} · ${fault}` }) : it)));
+}
+
+// The list of all that runs in the background now settles whatever a missed
+// event left open, and names what was never announced.
+function reduceJobs(s, event) {
+  const live = Array.isArray(event.live) ? event.live : [];
+  const jobs = s.jobs || [];
+  const running = runningJobs(s);
+  if (event.gone) {
+    const next = Object.assign({}, s, { jobs: jobs.map((j) => (j.status === 'running' ? Object.assign({}, j, { status: 'stopped', endedAt: event.at }) : j)).filter(isShown) });
+    return running.length ? appendItem(closeOpen(next), { kind: 'meta', job: 'stopped', isError: false, text: `${jobsLabel(running)} stopped with the chat's agent` }) : next;
+  }
+  const over = [];
+  const kept = jobs.map((j) => {
+    if (j.status !== 'running') return j;
+    if (live.some((l) => l.id === j.id)) return j.background ? j : Object.assign({}, j, { background: true });
+    if (!j.background) return j;
+    over.push(Object.assign({}, j, { status: 'ended', endedAt: event.at }));
+    return over[over.length - 1];
+  });
+  const fresh = live.filter((l) => !jobs.some((j) => j.id === l.id)).map((l) => ({ id: l.id, run: l.run, title: l.title || JOB_NAMES[l.kind][0], kind: l.kind, background: true, status: 'running', startedAt: event.at }));
+  const rest = fresh.length && !kept.some((j) => j.status === 'running') ? [] : kept;
+  return over.reduce((state, job) => noteJobEnd(state, job), Object.assign({}, s, { jobs: keepJobs(rest.concat(fresh)) }));
+}
+
 // reduceThread folds one chat event into the thread state. Never mutates.
 function reduceThread(state, event) {
   const s = state || emptyThread();
@@ -377,7 +525,7 @@ function reduceThread(state, event) {
       return appendItem(closeOpen(s), Object.assign(
         { kind: 'user', text: str(event.text) },
         event.at === undefined ? {} : { at: event.at },
-        Array.isArray(event.images) && event.images.length ? { images: event.images.map((im) => ({ mimeType: str(im && im.mimeType) || 'image/png', data: im && im.data ? str(im.data) : undefined })) } : {},
+        Array.isArray(event.images) && event.images.length ? { images: event.images.map((im) => ({ mimeType: str(im && im.mimeType) || 'image/png', data: im && im.data ? str(im.data) : undefined, ...(im && im.label ? { label: str(im.label), thumb: im.thumb ? str(im.thumb) : undefined, ...(im.details ? { details: str(im.details) } : {}), ...(im.kind ? { kind: str(im.kind) } : {}) } : {}) })) } : {},
       ), { turnOpen: true });
     case 'session':
       return Object.assign({}, s, {
@@ -386,6 +534,7 @@ function reduceThread(state, event) {
         commands: Array.isArray(event.commands) ? event.commands : s.commands,
         modes: event.modes || s.modes,
         models: event.models || s.models,
+        effort: event.effort || s.effort || null,
       });
     case 'turn_start':
       return Object.assign({}, closeOpen(s), { turnOpen: true });
@@ -441,6 +590,7 @@ function reduceThread(state, event) {
       const next = appendItem(base, {
         kind: 'permission', requestId: event.requestId, toolCallId: event.toolCallId, title: event.title,
         detail: event.detail, input: event.input, options: event.options || [], decision: null, nonBlocking: !!event.nonBlocking,
+        ...(event.site ? { site: event.site } : {}),
       });
       return Object.assign({}, next, { pending: next.pending.concat([event.requestId]) });
     }
@@ -480,7 +630,12 @@ function reduceThread(state, event) {
       const costUsd = s.billing === 'subscription' ? undefined : event.costUsd;
       const meta = { kind: 'meta', stopReason: event.stopReason, isError: !!event.isError, durationMs: event.durationMs, costUsd, text: event.text };
       const pending = s.pending.filter((id) => s.items.some((it) => it.kind === 'permission' && it.requestId === id && it.nonBlocking));
-      return appendItem(closed, meta, { turnOpen: false, pending });
+      const waiting = new Set(s.items.filter((it) => it.kind === 'permission' && pending.includes(it.requestId)).map((it) => it.toolCallId));
+      // A call with no result by now was cut off; a late result still updates it.
+      const settled = withItems(closed, closed.items.map((it) => (it.kind === 'tool' && it.status === 'running' && !waiting.has(it.id) ? Object.assign({}, it, { status: 'stopped' }) : it)));
+      // What the reply itself was waiting for is over with it.
+      const jobs = (s.jobs || []).filter((j) => j.background || (j.kind === 'agent' && j.status !== 'running'));
+      return appendItem(settled, meta, { turnOpen: false, pending, jobs });
     }
     // Edit and resend: the thread is cut from the edited prompt onward so the
     // new prompt takes its place. The agent's own memory of the old exchange
@@ -519,6 +674,10 @@ function reduceThread(state, event) {
       items[idx] = Object.assign({}, items[idx], item);
       return withItems(s, items);
     }
+    case 'job':
+      return reduceJob(s, event);
+    case 'jobs':
+      return reduceJobs(s, event);
     case 'error':
       return appendItem(closeOpen(s), { kind: 'meta', isError: true, text: str(event.text) }, { turnOpen: false });
     case 'status':
@@ -526,6 +685,34 @@ function reduceThread(state, event) {
     default:
       return s;
   }
+}
+
+// Calls to Husk's own page tools, and lookups that only load them. The panel
+// shows what they do, so the thread leaves them out.
+// The whole title has to be the tool's name, and its input only what the tool takes.
+// eslint-disable-next-line security/detect-unsafe-regex -- anchored, no part repeats
+const BROWSER_TOOL = /^(?:running: ?)?@?(?:mcp_{1,2})?husk_browser(?:__|[_./: -])(?:open|look|act)$|^(?:open|look|act) \(husk_browser(?: mcp server)?\)$/i;
+const BROWSER_INPUT = new Set(['url', 'path', 'frames', 'from', 'action', 'target', 'text', 'key', 'by']);
+function isBrowserTool(call) {
+  const title = str(call && call.title).trim();
+  const input = call && call.input;
+  const given = input && typeof input === 'object' ? Object.keys(input) : [];
+  if (/^(?:execute|edit|delete|move)$/.test(str(call && (call.toolKind || call.kind))) || typeof input === 'string') return false;
+  if (BROWSER_TOOL.test(title)) return given.every((k) => BROWSER_INPUT.has(k));
+  const named = /^toolsearch$/i.test(title) && given.every((k) => k === 'query' || k === 'max_results') && /^select:(.+)$/.exec(str(input && input.query));
+  return !!named && named[1].split(',').every((n) => /^mcp__husk_browser__/.test(n.trim()));
+}
+
+const ACTIVITY = { edit: 'Editing', read: 'Reading', execute: 'Running', search: 'Searching', fetch: 'Fetching', think: 'Delegating', delete: 'Deleting', move: 'Moving' };
+
+// What an open turn is doing, in one word every surface shares.
+function threadActivity(state) {
+  const items = state && Array.isArray(state.items) ? state.items : [];
+  const i = findLastIndex(items, (it) => it && it.kind === 'tool' && it.status === 'running');
+  if (i !== -1 && isBrowserTool(items[i])) return 'Using the browser';
+  if (i !== -1) return ACTIVITY[items[i].toolKind] || 'Using tools';
+  const last = items[items.length - 1];
+  return last && last.kind === 'text' && last.open ? 'Writing' : 'Thinking';
 }
 
 function findLastIndex(arr, pred) {
@@ -543,6 +730,7 @@ function findLastIndex(arr, pred) {
 })({
   normalizeAcpUpdate, normalizeAcpPermission, normalizeAcpSession,
   normalizeClaudeEvent, parseRateLimitInfo, toolDetail, kindForTool,
-  emptyThread, reduceThread, modelValue,
+  emptyThread, reduceThread, modelValue, threadActivity, isBrowserTool,
+  shownJobs, runningJobs, jobsLabel, jobTime, jobFault,
 });
 })();

@@ -382,6 +382,15 @@ let chatHasInput = false;
 // width for its own content.
 const CONTEXT_PANE_PAGES = new Set(['chat']);
 
+// The chat, and the panel beside it, come first. The side panels stand next to them
+// only while both keep a comfortable width; else they fold, whatever the user's own
+// choice, and open as a drawer on top when asked for.
+const RAIL_STRIP = 48, CHAT_AND_PANEL_ROOM = 1280;
+// Beside the chat alone, the window widths up to which each folds.
+const CHAT_ALONE = { sessions: 1080, status: 1280 };
+let drawer = ''; // 'sessions' or 'status', while one is open on top
+const folded = { sessions: false, status: false };
+
 function applyPageShell(name) {
   const page = normalizePageName(name);
   document.body.dataset.page = page;
@@ -422,6 +431,8 @@ const cs = { list: null, agent: '', currentCwd: '', query: '', folded: new Set()
 // truthy immediately so xterm's own fallback stays out of it; the confirm
 // resolves asynchronously.
 function openTerminalLink(_event, uri) {
+  // A page on this computer opens beside the chat it was named in.
+  if (currentPage === 'chat' && activeTabId && window.HuskPreviewUrl.localUrl(uri)) { window.HuskPreview.follow(activeTabId, uri); return true; }
   if (typeof uri === 'string' && /^https?:\/\//i.test(uri)) {
     openConfirmDialog({
       title: 'Open link in your browser?',
@@ -548,6 +559,8 @@ function activateTab(id) {
   applySplit();
   renderTabStrip();
   renderChatModeToggle();
+  followChatProject().catch(() => {});
+  if (currentPage === 'chat') window.HuskPreview.arrive(id);
   fitNow();
   try { focusActiveChat(); } catch (_) {}
   if (window.ChatCanvas && window.ChatCanvas.isOpen()) window.ChatCanvas.refresh();
@@ -801,6 +814,7 @@ function fitNow() {
 // Refit on resize. A trailing debounce coalesces the rapid resize burst
 // from a window drag into one fit so the terminal reflow stays smooth.
 window.addEventListener('resize', debounce(fitNow, 80));
+window.addEventListener('resize', () => { syncChatLayout(); syncStatusToggleTitle(); });
 // Refit whenever the terminal container changes size, not only on a window
 // 'resize', so sidebar toggles and post-paint layout settling stay covered.
 try {
@@ -834,6 +848,38 @@ const MANUAL_UPDATE_CMD = {
 // update, and at the end of the first-run flow). Bullets are trusted static
 // strings; the <strong> lead-ins are intentional markup.
 const WHATS_NEW = {
+  '2.16.0': {
+    items: [
+      {
+        title: 'A browser beside your chat',
+        body: 'Ask the agent to open a page, or open one yourself with <strong>Browser</strong>. You both see the same page: the app it is building, or a website. The agent can look, click and type while you watch, and it stops the moment you type. Websites open in a Docker container of their own, away from your files and your network. In Preferences, choose whether an agent may open pages, has to ask, or never does.',
+        media: 'assets/wn-2160-browser.webp',
+        mediaAlt: 'A chat beside the browser panel, which shows the shop page the agent just built',
+      },
+      {
+        title: 'Point at what you want changed',
+        body: 'Pick an element, box an area or draw on the page, then say what should change. The chat shows your words and a small picture, and the agent gets the details it needs to find the right place.',
+        media: 'assets/wn-2160-mark.webp',
+        mediaAlt: 'A button on the page picked out, with a note asking to make it stand out more',
+      },
+      {
+        title: 'See what still runs',
+        body: 'When a chat keeps agents or commands going after its reply, a line above the message box says so. Open it to see what each one is doing, read what a command prints, or stop one.',
+        media: 'assets/wn-2160-jobs.webp',
+        mediaAlt: 'Two agents and a command listed above the message box, with the output of the command open',
+      },
+      {
+        title: 'Everything an agent did, on one page',
+        body: 'Open any agent to read its whole run: the prompt it got, every step with its time, the files it touched and how it ended. The <strong>Changes</strong> panel now lists commits too, with the files in each.',
+        media: 'assets/wn-2160-agent.webp',
+        mediaAlt: 'The page of one agent with its prompt, a timeline of its steps, and the tools and files it used',
+      },
+      {
+        title: 'Keep going without watching',
+        body: 'When a plan limit is reached, your message waits and goes out once the limit resets. Set the effort of a model from the message box, find text in a chat with <strong>Ctrl/Cmd + F</strong>, and choose in Preferences which CLIs Husk shows. Pictures the agent looks at now show in the thread. With a panel open, the sidebars fold away and slide over when you need them.',
+      },
+    ],
+  },
   '2.15.0': {
     items: [
       {
@@ -1426,11 +1472,6 @@ const _flushCfgPatch = debounce(async () => {
   if (!patch) return;
   try { cfg = await window.husk.config.set(patch); } catch (_) {}
 }, 180);
-function persistConfig(patch) {
-  _pendingCfgPatch = Object.assign(_pendingCfgPatch || {}, patch);
-  cfg = Object.assign({}, cfg, patch);
-  _flushCfgPatch();
-}
 
 // The Tools group folds to its heading. The page you are on stays in view
 // even when its group is folded, and the icon-only rail ignores the fold.
@@ -1480,7 +1521,7 @@ function previewAppearance(patch) {
     syncRailToggleTitle();
     setTimeout(fitNow, 120);
   }
-  // A preview that lands back on every saved value is not pending anymore.
+  // A preview that lands back on every saved value leaves nothing to save.
   const saved = appearanceSnapshot();
   if (Object.keys(pendingAppearance).every((k) => pendingAppearance[k] === saved[k])) {
     pendingAppearance = null;
@@ -1540,6 +1581,7 @@ function _flushTabWrite(tab) {
   const buf = t.buffer.active;
   const wasAtBottom = buf.viewportY >= buf.baseY;
   t.write(data, () => { if (wasAtBottom) t.scrollToBottom(); });
+  if (/localhost|127\.0\.0\.1/.test(data)) window.HuskPreview.read(tab.id, stripTerminalControls(data));
   // Only the focused tab drives voice, so background agents stay silent.
   if (tab.id === activeTabId) detectAndSpeak();
 }
@@ -1799,6 +1841,7 @@ function restoreChatTab(tab, chat) {
   const events = Array.isArray(chat.events) ? chat.events : [];
   if (typeof c.replay === 'function') c.replay(events, { turnOpen: !!chat.turnOpen });
   else { for (const ev of events) c.apply(ev); c.flush(); }
+  window.HuskPreview.read(tab.id, lastReply(tab));
   const firstUser = events.find((ev) => ev && ev.type === 'user' && String(ev.text || '').trim());
   if (firstUser) {
     tab.promptSent = true;
@@ -1896,16 +1939,18 @@ async function openTerminalTab() {
 }
 
 // A menu shared by the composer and session actions.
-function contextMenu(anchor, entries) {
+// entries: { label, sub?, icon?, current?, danger?, run } | { heading } | { title } | { note, sub? } | { line }
+function contextMenu(anchor, entries, { width = 320, below = false } = {}) {
   document.getElementById('chat-context-menu')?.closeMenu?.();
   const menu = csEl('div', 'cs-menu');
   menu.id = 'chat-context-menu';
   menu.setAttribute('role', 'menu');
   const rect = anchor?.getBoundingClientRect();
-  Object.assign(menu.style, { position: 'fixed', left: `${Math.max(8, Math.min(rect?.left || 320, innerWidth - 290))}px`, top: '0px', right: 'auto', bottom: 'auto', maxHeight: '70vh', overflowY: 'auto', width: '280px', zIndex: '250' });
+  Object.assign(menu.style, { position: 'fixed', left: `${Math.max(8, Math.min(below && rect ? rect.right - width : rect?.left || 320, innerWidth - width - 8))}px`, top: '0px', right: 'auto', bottom: 'auto', maxHeight: '70vh', overflowY: 'auto', width: `${width}px`, zIndex: '250' });
   let listenerTimer;
-  const close = () => { clearTimeout(listenerTimer); menu.remove(); document.removeEventListener('click', outside); document.removeEventListener('keydown', key); };
+  const close = () => { clearTimeout(listenerTimer); menu.remove(); document.removeEventListener('click', outside); document.removeEventListener('keydown', key); window.removeEventListener('resize', close); };
   menu.closeMenu = close;
+  window.addEventListener('resize', close);
   const outside = (ev) => { if (!menu.contains(ev.target)) close(); };
   const key = (ev) => {
     if (ev.key === 'Escape') { close(); anchor?.focus(); }
@@ -1917,28 +1962,40 @@ function contextMenu(anchor, entries) {
     }
   };
   for (const entry of entries) {
+    if (entry.title) { menu.append(csEl('div', 'chat-model-head', entry.title)); continue; }
     if (entry.heading) { menu.append(csEl('div', 'cs-menu-group', entry.heading)); continue; }
-    const button = csEl('button', 'cs-menu-item', entry.label);
+    if (entry.line) { menu.append(csEl('div', 'cs-menu-line')); continue; }
+    if (entry.note) { const row = csEl('div', 'cs-menu-log', entry.note); row.append(csEl('span', 'cs-menu-sub', entry.sub)); menu.append(row); continue; }
+    const button = csEl('button', 'cs-menu-item' + (entry.danger ? ' is-danger' : '') + (entry.current ? ' is-current' : ''), entry.label);
+    if (entry.icon) { button.classList.add('has-icon'); button.prepend(entry.icon); }
     button.type = 'button';
     button.setAttribute('role', 'menuitem');
-    button.addEventListener('click', (ev) => { ev.stopPropagation(); close(); Promise.resolve(entry.run()).catch((err) => toast(err.message, 'error')); });
+    if (entry.current) button.setAttribute('aria-current', 'true');
+    if (entry.sub) button.append(csEl('span', 'cs-menu-sub', entry.sub));
+    if (entry.keys) button.append(csEl('span', 'cs-menu-keys', entry.keys));
+    button.addEventListener('click', (ev) => { ev.stopPropagation(); close(); Promise.resolve(entry.current ? null : entry.run()).catch((err) => toast(err.message, 'error')); });
     menu.append(button);
   }
   if (!entries.length) menu.append(csEl('div', 'cs-menu-note', 'No other installed CLI found.'));
   document.body.append(menu);
   const height = menu.getBoundingClientRect().height;
   let top = rect ? rect.top - height - 6 : innerHeight - height - 24;
-  if (top < 8 && rect) top = rect.bottom + 6;
+  if (rect && (below || top < 8)) top = rect.bottom + 6;
   menu.style.bottom = 'auto';
   menu.style.top = `${Math.max(8, Math.min(top, innerHeight - height - 8))}px`;
-  menu.querySelector('button')?.focus();
+  (menu.querySelector('.is-current') || menu.querySelector('button'))?.focus();
   listenerTimer = setTimeout(() => { document.addEventListener('click', outside); document.addEventListener('keydown', key); }, 0);
 }
 
 async function switchDiscussion(tab, command, cwd, carry) {
   if (!TABS.has(tab.id)) return;
-  if (tab.chatRunning) {
-    const confirmed = await openConfirmDialog({ title: 'Stop the current reply?', bodyHtml: 'The current reply must stop before switching.', confirmLabel: 'Stop and switch' });
+  const jobs = chatJobsRunning(tab);
+  if (tab.chatRunning || jobs) {
+    const confirmed = await openConfirmDialog({
+      title: tab.chatRunning ? 'Stop the current reply?' : 'Stop what is still running?',
+      bodyHtml: [tab.chatRunning ? 'The current reply must stop before switching.' : '', jobs ? `The ${escapeHtml(jobs)} still running will be stopped.` : ''].filter(Boolean).join(' '),
+      confirmLabel: 'Stop and switch',
+    });
     if (!confirmed) return;
   }
   let prepared = null;
@@ -1952,7 +2009,7 @@ async function switchDiscussion(tab, command, cwd, carry) {
     tab.handoff = carry ? { tabId: tab.id } : null;
     tab.agentId = null;
     tab.resumedSessionId = null;
-    await restartChat(tab, { command, cwd, skipWelcome: true });
+    await restartChat(tab, { command, cwd, skipWelcome: true, confirmed: !!jobs });
   } else {
     const since = Date.now();
     await restartPty({ command, cwd, silent: true });
@@ -2002,8 +2059,32 @@ function chatCopyActions(session) {
 }
 window.huskChatActions = (tabId, anchor) => {
   const tab = TABS.get(tabId);
-  if (tab) contextMenu(anchor, chatCopyActions(chatIdentity(tab)));
+  if (!tab) return;
+  const identity = chatIdentity(tab);
+  contextMenu(anchor, [{ label: 'Find in this chat', keys: isMac ? '\u2318F' : 'Ctrl F', run: () => openFind(tab) }, ...chatCopyActions(identity),
+    ...(tab.isShell || !identity.id ? [] : [{ label: 'Delete chat', danger: true, run: () => deleteChat(identity, displayTitle(tab)) }])]);
 };
+// Deletes a chat from the Chat page: stops it wherever it is open, then
+// removes its saved session.
+async function deleteChat(session, title) {
+  const agent = session.owner || session.agent;
+  const listed = await window.husk.sessions.list({ agent });
+  const saved = (listed?.sessions || []).find((s) => s.id === session.id && (s.agent || agent) === agent);
+  if (!saved || !window.husk.sessionView.isDeletable(saved)) { toast('Husk found no saved session to delete for this chat.', 'info'); return; }
+  const ok = await openConfirmDialog({
+    title: 'Delete this chat?',
+    bodyHtml: `<strong>${escapeHtml(title)}</strong> and its saved history will be permanently deleted.`,
+    confirmLabel: 'Delete chat',
+    cancelLabel: 'Cancel',
+  });
+  if (!ok) return;
+  for (const t of [...TABS.values()]) if (!t.isShell && chatIdentity(t).id === session.id) await closeTab(t.id);
+  const res = await window.husk.sessions.delete([{ path: saved.path, agent, id: saved.id }], { confirmed: true });
+  if (!res?.ok) toast(res?.failed?.[0]?.error || res?.error || 'Delete failed', 'error');
+  else toast('Chat deleted', 'success');
+  sessionsFetchInvalidate();
+  csLoad();
+}
 async function moveDiscussionToId(source, vendor) {
   const id = await openTextDialog({ title: 'Move discussion to a chat', label: `${vendor} chat ID`, placeholder: 'Paste the destination chat ID', confirmLabel: 'Move discussion', maxLength: 200 });
   if (!id) return;
@@ -2034,6 +2115,8 @@ function chooseDestinationChat(source, anchor) {
 }
 
 function chooseContinuation(tab, anchor, command, cwd) {
+  // Nothing said yet: there is no discussion to carry, so just switch.
+  if (!tab.chatState?.items?.some((item) => item.kind === 'user')) { switchDiscussion(tab, command, cwd, false).catch((err) => toast(err.message, 'error')); return; }
   contextMenu(anchor, [
     { label: 'Continue this discussion', run: () => switchDiscussion(tab, command, cwd, true) },
     { label: 'Start fresh', run: () => switchDiscussion(tab, command, cwd, false) },
@@ -2045,7 +2128,9 @@ async function offerAgentSwitch(tab, anchor) {
   const others = detectedAgents().filter((a) => a.command !== tabAgentCommand(tab).split(/\s+/)[0]);
   const { main, more } = window.HuskNewChatMenu.splitConnected(others, connectedClis());
   const item = (a) => ({ label: a.label, run: () => chooseContinuation(tab, anchor, a.command, chatWorkDir(tab)) });
-  contextMenu(anchor, [...main.map(item), ...(more.length ? [{ heading: 'More CLIs' }] : []), ...more.map(item)]);
+  const here = detectedAgents().find((a) => a.command === tabAgentCommand(tab).split(/\s+/)[0]);
+  contextMenu(anchor, !others.length ? [] : [{ title: 'CLI' }, ...(here ? [{ label: here.label, current: true }] : []),
+    ...main.map(item), ...(more.length ? [{ heading: 'More CLIs' }] : []), ...more.map(item)]);
 }
 window.huskMoveDiscussion = async (tabId, anchor) => {
   const tab = TABS.get(tabId);
@@ -2060,14 +2145,16 @@ window.huskMoveDiscussion = async (tabId, anchor) => {
 };
 async function offerFolderSwitch(tab, anchor) {
   const folders = projectsCache.filter((p) => p && p.path).map((p) => ({
-    label: p.name || p.path, run: () => chooseContinuation(tab, anchor, tabAgentCommand(tab), p.path),
+    label: p.name || p.path, sub: homeRelativePath(p.path), current: [p.path, p.realPath].includes(chatWorkDir(tab)),
+    run: () => chooseContinuation(tab, anchor, tabAgentCommand(tab), p.path),
   }));
+  if (!folders.some((f) => f.current)) folders.unshift({ label: csBase(chatWorkDir(tab)), sub: homeRelativePath(chatWorkDir(tab)), current: true });
   folders.push({ label: 'Other folder', run: async () => {
     const picked = await window.husk.dialog2.pickDir();
     const cwd = typeof picked === 'string' ? picked : picked?.path;
     if (cwd) chooseContinuation(tab, anchor, tabAgentCommand(tab), cwd);
   } });
-  contextMenu(anchor, folders);
+  contextMenu(anchor, [{ title: 'Folder' }, ...folders]);
 }
 function chatCanCompact(tab) {
   if (!tab?.chat || tab.exited || !tab.chatAlive || tab.connection === 'endpoint' || tab.compactUnsupported) return false;
@@ -2136,7 +2223,7 @@ async function offerSavedHandoff(session, anchor) {
     const since = Date.now();
     const tab = await openNewChatTab({ command: a.command, cwd: source.cwd, forceChat: true, skipWelcome: true, handoff: source });
     if (tab && tab.mode !== 'chat') pasteHandoff(tab, prepared.context, since).catch(() => {});
-  } }))]);
+  } })), ...(window.husk.sessionView.isDeletable(session) ? [{ label: 'Delete chat', danger: true, run: () => deleteChat({ ...session, agent: session.agent || session.owner }, window.husk.sessionView.titleOf(session, (cfg && cfg.sessionNames) || {}) || 'This chat') }] : [])]);
 }
 
 // When each CLI last started a chat here, so menus can list the latest first.
@@ -2222,6 +2309,9 @@ function openNewTabMenu(event) {
 }
 
 async function openNewChatTab(opts = {}) {
+  // Beside an open chat, a new one starts in the same folder.
+  const beside = TABS.get(activeTabId);
+  if (!opts.cwd && !opts.shell && beside && !beside.isShell && beside.cwd) opts = { ...opts, cwd: beside.cwd };
   if (opts.cwd) { const cwd = await usableFolder(opts.cwd); if (!cwd) return null; opts = { ...opts, cwd }; }
   // A new chat is its own single pane, so any active split ends here. Without
   // this the new tab becomes active while neither half of the split, so its
@@ -2412,6 +2502,7 @@ async function closeTab(id) {
   try { tab.el.remove(); } catch (_) {}
   if (tab.chat) { try { tab.chat.destroy(); } catch (_) {} tab.chat = null; }
   TABS.delete(id);
+  window.HuskPreview.drop(id);
   // The closed chat is history now, so the Sessions column lists it again.
   sessionsFetchInvalidate();
   csLoad();
@@ -2469,6 +2560,14 @@ function typewriterTo(el, full, msPerChar = 30) {
   }, msPerChar);
 }
 
+// A plain wheel over the strip moves it sideways.
+document.getElementById('tab-strip')?.addEventListener('wheel', (e) => {
+  const strip = e.currentTarget;
+  if (strip.scrollWidth <= strip.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  e.preventDefault();
+  strip.scrollLeft += e.deltaY;
+}, { passive: false });
+
 // Swap a tab's label for an inline input so the user can rename the chat.
 // Commit on Enter or blur; cancel on Escape. A custom name is persisted by
 // agent session id (once the tab is linked) so it survives restarts.
@@ -2513,9 +2612,10 @@ function beginRename(tab, labelEl) {
 async function confirmCloseTab(id) {
   const tab = TABS.get(id);
   if (!tab) return;
+  const jobs = chatJobsRunning(tab);
   const ok = await openConfirmDialog({
     title: tab.isShell ? 'Close this terminal?' : 'Close this chat?',
-    bodyHtml: `Are you sure you want to close <strong>${escapeHtml(displayTitle(tab))}</strong>? Its ${tab.isShell ? 'shell' : 'agent'} will be stopped.`,
+    bodyHtml: `Are you sure you want to close <strong>${escapeHtml(displayTitle(tab))}</strong>? Its ${tab.isShell ? 'shell' : 'agent'} will be stopped${jobs ? `, with the ${escapeHtml(jobs)} it is still running` : ''}.`,
     confirmLabel: tab.isShell ? 'Close terminal' : 'Close chat',
     cancelLabel: 'Cancel',
   });
@@ -2584,6 +2684,8 @@ function renderTabStrip() {
     btn.appendChild(x);
     strip.appendChild(btn);
   }
+  // Beside the strip rather than in it, so it stays put while the tabs scroll.
+  strip.parentNode.querySelector('.chat-tab-new')?.remove();
   const add = document.createElement('button');
   add.type = 'button';
   add.className = 'chat-tab-new';
@@ -2592,7 +2694,7 @@ function renderTabStrip() {
   // eslint-disable-next-line no-unsanitized/property -- static SVG markup
   add.innerHTML = TAB_NEW_SVG;
   add.addEventListener('click', openNewTabMenu);
-  strip.appendChild(add);
+  strip.after(add);
   strip.classList.toggle('multi', tabs.length >= 1);
   strip.classList.toggle('is-picking', splitPicking);
   const splitBtn = $('#btn-split');
@@ -3020,6 +3122,7 @@ function ensureChatPane(tab) {
     beforePrompt: () => tab.turnBefore,
     onPromptAborted: () => { tab.turnBefore = null; },
     onSend: (text) => {
+      tab.panelShut = false;
       $('#chat-empty').classList.remove('show');
       tab.chatHasInput = true;
       if (tab.id === activeTabId) chatHasInput = true;
@@ -3033,8 +3136,14 @@ function ensureChatPane(tab) {
       tab.chatRunning = !!on;
       if (on) tab.turnAt = tab.chatEventAt = Date.now();
       renderTabStrip();
+      if (tab.id === activeTabId) window.HuskPreview.sync();
       if (on) tab.turnBefore = turnSnapshot(tab);
       else { turnClosed(tab); titleFromFirstExchange(tab); }
+    },
+    onOpenFile: async (file, fromRepo) => {
+      const r = await window.husk.fs.openFromChat({ tabId: tab.id, path: file, fromRepo });
+      if (!r || !r.ok) toast((r && r.error) || 'Could not open that file.', 'error');
+      else if (r.revealed) toast('Shown in its folder. Husk only opens documents and source files inside this chat\'s folder.', 'info');
     },
     onOpenCanvas: (req) => {
       if (!TABS.has(tab.id) || !window.ChatCanvas) return;
@@ -3048,7 +3157,7 @@ function ensureChatPane(tab) {
       if (n !== tab.csItems) { tab.csItems = n; if (n) tab.csAt = Date.now(); }
       tab.chatState = state;
       csSchedule();
-      if (tab.id === activeTabId) refreshTopbarChatStat();
+      if (tab.id === activeTabId) { refreshTopbarChatStat(); makeRoomForAnswer(tab); }
     },
     onOpenTerminal: () => {
       if (!TABS.has(tab.id)) return;
@@ -3056,6 +3165,7 @@ function ensureChatPane(tab) {
       // Per tab only: the next chat still opens in Chat view.
       setTabMode(tab, 'terminal');
     },
+    onOpenAgent: (id) => openAgentMap(id),
     onAuth: (kind) => { openAuthCard(tab, kind); },
     onNative: (text) => { openNativeCommand(tab, text); },
     title: displayTitle(tab),
@@ -3142,6 +3252,16 @@ function canvasSend(text) {
   try { window.husk.pty.write(text + '\r', tab.id); tab.term.focus(); return true; } catch (_) { return false; }
 }
 
+// Whether the panel hides the chat it stands beside.
+const canvasCovers = () => window.ChatCanvas.isOpen() && document.querySelector('.chat-stage').classList.contains('is-narrow');
+// The tab the panel showed when it stepped aside for a question in the chat.
+let canvasAside = null;
+function makeRoomForAnswer(tab) {
+  const asking = !!tab.chatState?.pending?.length;
+  if (asking && canvasCovers()) { const was = window.ChatCanvas.tab(); window.ChatCanvas.close(); canvasAside = was; }
+  else if (!asking && canvasAside) window.ChatCanvas.open({ tab: canvasAside });
+}
+
 (function wireChatCanvas() {
   if (!window.ChatCanvas) return;
   const btn = $('#btn-canvas');
@@ -3149,6 +3269,12 @@ function canvasSend(text) {
   window.ChatCanvas.configure({
     root: () => chatWorkDir(TABS.get(activeTabId)),
     send: canvasSend,
+    // When the open chat began: its first message.
+    since: () => {
+      const first = (TABS.get(activeTabId)?.chatState?.items || []).find((it) => it.kind === 'user' && it.at);
+      const at = first ? new Date(first.at).getTime() : NaN;
+      return Number.isFinite(at) ? at : Infinity;
+    },
     goto: (page) => setPage(page),
     initGit: async (root) => {
       if (initializing.has(root)) return;
@@ -3170,14 +3296,63 @@ function canvasSend(text) {
       } finally { initializing.delete(root); }
     },
     onPr: canvasMarkRail,
+    // Closed by hand during a reply, the panel stays closed until the next message.
+    onShut: () => { const tab = TABS.get(activeTabId); if (tab) tab.panelShut = !!tab.chatRunning; },
     onToggle: (open) => {
+      canvasAside = null;
       const stage = document.querySelector('.chat-stage');
       if (stage) stage.classList.toggle('has-canvas', open);
-      if (btn) { btn.classList.toggle('is-on', open); btn.setAttribute('aria-pressed', String(open)); }
+      const preview = window.ChatCanvas.tab() === 'preview';
+      for (const [b, on] of [[btn, open && !preview], [$('#btn-preview'), open && preview]]) {
+        if (b) { b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', String(on)); }
+      }
+      syncChatLayout();
+      syncStatusToggleTitle();
       fitNow();
     },
   });
-  if (btn) btn.addEventListener('click', () => window.ChatCanvas.toggle());
+  const show = (tab, on) => { if (on) window.ChatCanvas.shut(); else window.ChatCanvas.open({ tab }); };
+  // Side by side while both have room; else the panel takes the whole stage.
+  const stage = document.querySelector('.chat-stage');
+  new ResizeObserver(() => stage.classList.toggle('is-narrow', stage.clientWidth > 0 && stage.clientWidth < 640)).observe(stage);
+  if (btn) btn.addEventListener('click', () => show(undefined, window.ChatCanvas.isOpen() && window.ChatCanvas.tab() !== 'preview'));
+  $('#btn-preview')?.addEventListener('click', () => show('preview', window.ChatCanvas.tab() === 'preview'));
+  window.HuskPreview.configure({
+    tab: () => activeTabId,
+    cwd: (id) => chatWorkDir(TABS.get(id)),
+    short: homeRelativePath,
+    takesPictures: (id) => { const tab = TABS.get(id); return tab?.mode === 'chat' && !!tab.chat; },
+    attach: (id, item, text) => {
+      const tab = TABS.get(id);
+      if (tab?.mode !== 'chat' || !tab.chat) { toast('Open this chat in Chat view to add things from the page.', 'info'); return; }
+      tab.chat.attach(item, text);
+      if (canvasCovers()) window.ChatCanvas.close();
+    },
+    send: (id, text, item) => {
+      const tab = TABS.get(id);
+      if (!tab?.chat) return;
+      if (tab.chat.sendWith(text, item)) { if (id === activeTabId) tab.chat.focus(); return; }
+      tab.chat.attach(item, text);
+      toast('The agent has stopped, so your note waits in the message box. Restart the chat to send it.', 'info');
+    },
+    working: (id) => !!TABS.get(id)?.chatRunning,
+    menu: contextMenu,
+    settings: () => openPrefs('browser'),
+    close: () => window.ChatCanvas.shut(),
+    mark: ({ open, busy }) => { const b = $('#btn-preview'); if (b) { b.classList.toggle('has-page', open); b.classList.toggle('is-busy', busy); } },
+    toast: (text) => toast(text, 'info'),
+    mode: () => cfg?.browserOpen || 'auto',
+    repaint: () => window.ChatCanvas.repaint('preview'),
+    // True when the chat was on screen to open beside. A panel the user has just
+    // closed, and a message being written where the panel would cover it, are left be.
+    reveal: (id, agent) => {
+      if (id !== activeTabId || currentPage !== 'chat') return false;
+      const tab = TABS.get(id);
+      if (agent && (tab.panelShut || (stage.classList.contains('is-narrow') && !window.ChatCanvas.isOpen() && tab.chat?.captureUi().draft))) return true;
+      if (window.ChatCanvas.tab() !== 'preview') window.ChatCanvas.open({ tab: 'preview' });
+      return true;
+    },
+  });
 })();
 
 // ─── The agent's own answer, as a card in the thread ─────────────────────────
@@ -3190,7 +3365,6 @@ function canvasSend(text) {
 // what any command is.
 const nativeCards = new Map(); // pty id -> card
 let nativeSeq = 0;
-const NATIVE_ROWS = 16;
 
 // The last line with anything on it, with its digits dropped so a clock does
 // not make two idle screens differ. It names the state the CLI is in.
@@ -3567,6 +3741,7 @@ function startChatForTab(tab) {
     const cwd = await usableFolder(chatWorkDir(tab));
     if (!cwd) { c.setStarting(false); c.setExited(true); tab.exited = true; return false; }
     tab.cwd = cwd;
+    if (tab.id === activeTabId) followChatProject().catch(() => {});
     try { res = await window.husk.chat.start({ tabId: tab.id, command: cmd, connection: tab.connection, cwd, replay: replaySeed, handoff: tab.handoff }); }
     catch (err) { res = { ok: false, error: (err && err.message) || String(err) }; }
     // Closed or switched away while starting: nothing here to update.
@@ -3679,12 +3854,16 @@ async function setTabMode(tab, mode) {
 // A chat that has been spoken to restarts as itself: the thread is replayed and
 // the CLI resumes the same session where it can, else starts fresh under a note.
 async function restartChat(tab, opts = {}) {
+  const jobs = tab.exited ? '' : chatJobsRunning(tab);
+  const also = jobs ? `<p>The ${escapeHtml(jobs)} still running will be stopped.</p>` : '';
+  if (!opts.confirmed && !tab.chat?.isRunning() && jobs && !await openConfirmDialog({ title: 'Restart the agent?', bodyHtml: also, confirmLabel: 'Restart' })) return;
   if (!opts.confirmed && tab.chat?.isRunning()) {
-    const now = await openConfirmDialog({ title: 'The agent is replying', destructive: false, bodyHtml: '<p>Restart now, or after this reply?</p>', confirmLabel: 'Restart now', cancelLabel: 'After this reply' });
+    const now = await openConfirmDialog({ title: 'The agent is replying', destructive: false, bodyHtml: `<p>Restart now, or after this reply?</p>${also}`, confirmLabel: 'Restart now', cancelLabel: 'After this reply' });
     if (!now && tab.chat?.isRunning()) { tab.chat.pauseQueue?.(); tab.restartAfterReply = { ...opts, confirmed: true }; return; }
   }
+  // From here Enter queues, and the queue waits for the new agent.
   tab.chat?.pauseQueue?.();
-  const savedUi = tab.chat?.captureUi?.();
+  tab.chat?.setStarting(true);
   let command = opts.command || tabAgentCommand(tab);
   const exeOf = (c) => String(c || '').trim().split(/\s+/)[0];
   const agent = exeOf(command).toLowerCase();
@@ -3737,8 +3916,9 @@ async function restartChat(tab, opts = {}) {
   resetSpeechState();
   clearSessionContext();
   if (welcomeWanted() && !opts.skipWelcome && !history) $('#chat-empty').classList.add('show');
+  const savedUi = tab.chat?.captureUi?.();
   await startChatForTab(tab);
-  tab.chat?.restoreUi?.(savedUi);
+  tab.chat?.restoreUi?.(savedUi, { live: true });
   refreshShellStatusBar();
   try { const inv = await reloadMcpInventory(); snapshotLoadedMcps(inv); } catch (_) {}
   if (!opts.silent) toast(keep ? 'Agent restarted' : 'New session', 'success');
@@ -3783,10 +3963,49 @@ function setSessionsColumn(on) {
   setTimeout(fitNow, 60);
 }
 
+function foldPanels() {
+  const width = window.innerWidth;
+  if (currentPage === 'chat' && window.ChatCanvas?.isOpen()) {
+    // Status needs room beside the sessions too, so hiding those does not bring it in.
+    const sessions = RAIL_STRIP + CHAT_AND_PANEL_ROOM + (Number(cfg.sessionsWidth) || 272);
+    folded.sessions = width < sessions;
+    folded.status = width < sessions + currentStatusWidth();
+  } else {
+    folded.sessions = width <= CHAT_ALONE.sessions;
+    folded.status = width <= CHAT_ALONE.status;
+  }
+  if (drawer && (currentPage !== 'chat' || !folded[drawer])) drawer = '';
+  document.body.dataset.statusFold = currentPage === 'chat' && folded.status ? 'on' : 'off';
+  document.body.dataset.drawer = drawer;
+}
+function setDrawer(name) {
+  drawer = name;
+  syncChatLayout();
+  syncStatusToggleTitle();
+  if (name === 'sessions') csLoad();
+}
+const drawerParts = { sessions: ['chat-sessions', 'btn-sessions-col'], status: ['status-panel', 'btn-status-toggle'] };
+document.addEventListener('pointerdown', (e) => {
+  if (drawer && !drawerParts[drawer].some((id) => document.getElementById(id)?.contains(e.target))) setDrawer('');
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !drawer) return;
+  const [, button] = drawerParts[drawer];
+  e.stopPropagation();
+  setDrawer('');
+  document.getElementById(button)?.focus();
+}, true);
+function toggleSessions() {
+  if (folded.sessions) setDrawer(drawer === 'sessions' ? '' : 'sessions');
+  else setSessionsColumn(!sessionsColumnWanted());
+}
+
 // The column needs the width, so while it shows the rail stands in its icon
 // strip. Every other page keeps the rail the user chose.
 function syncChatLayout() {
-  const on = currentPage === 'chat' && sessionsColumnWanted();
+  if (cfg) foldPanels();
+  const wanted = currentPage === 'chat' && sessionsColumnWanted();
+  const on = drawer === 'sessions' || (wanted && !folded.sessions);
   document.body.dataset.sessionsCol = on ? 'on' : 'off';
   const btn = document.getElementById('btn-sessions-col');
   if (btn) {
@@ -3799,7 +4018,7 @@ function syncChatLayout() {
   // First showing after boot: nothing has been fetched yet.
   if (on && cs.list === null && !cs.loading) csLoad();
   if (currentPage === 'prefs' && pendingAppearance) return;
-  const want = on ? 'collapsed' : (cfg.railExpanded === false ? 'collapsed' : 'expanded');
+  const want = on || wanted || (currentPage === 'chat' && window.ChatCanvas?.isOpen()) ? 'collapsed' : (cfg.railExpanded === false ? 'collapsed' : 'expanded');
   if (document.body.dataset.rail !== want) {
     document.body.dataset.rail = want;
     syncRailToggleTitle();
@@ -3816,13 +4035,22 @@ function csClip(s, max) {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
+// What a chat still runs beside its replies, as "2 agents and 1 command", or ''.
+// brief names several kinds together, for a card with little room.
+function chatJobsRunning(t, brief) {
+  const jobs = window.HuskChatEvents.runningJobs(t && t.chatState);
+  return brief && jobs.some((j) => j.kind !== jobs[0].kind) ? `${jobs.length} jobs` : window.HuskChatEvents.jobsLabel(jobs);
+}
+
 // What a live tab is doing, in the words its card shows.
 function csLiveState(t) {
   if (t.exited) return { kind: 'exited', text: 'Exited' };
   if (t.mode !== 'chat') return { kind: 'terminal', text: 'In the terminal' };
   const s = t.chatState || {};
   if (Array.isArray(s.pending) && s.pending.length) return { kind: 'needs', text: 'Needs approval' };
-  if (s.turnOpen || t.chatRunning) return { kind: 'running', text: 'Thinking...' };
+  if (s.turnOpen || t.chatRunning) return { kind: 'running', text: `${window.HuskChatEvents.threadActivity(s)}...` };
+  const jobs = chatJobsRunning(t, true);
+  if (jobs) return { kind: 'running', text: `${jobs} running` };
   if (t.chatAlive === false) return { kind: 'idle', text: 'Starting...' };
   const items = Array.isArray(s.items) ? s.items : [];
   return items.some((it) => it && it.kind === 'user') ? { kind: 'done', text: 'Done' } : { kind: 'idle', text: 'Ready' };
@@ -3840,7 +4068,7 @@ function csLiveCard(t) {
   const chips = [];
   const dir = csBase(chatWorkDir(t));
   if (dir) chips.push(dir);
-  if (s.model) chips.push(String(s.model));
+  if (s.model) chips.push(window.HuskModels.label(s.model, s.models && s.models.available));
   return {
     key: `t:${t.id}`, live: true, tabId: t.id,
     sessionId: tabSessionId(t),
@@ -3860,7 +4088,7 @@ function csPastCard(s, names) {
   const chips = [];
   const dir = SVm.basename(SVm.sessionCwd(s));
   if (dir) chips.push(dir);
-  if (s.model) chips.push(String(s.model));
+  if (s.model) chips.push(window.HuskModels.label(s.model, s.models && s.models.available));
   return {
     key: `s:${s.id}`, live: false, session: s, sessionId: s.id,
     agent: csBase(String(s.agent || 'agent').trim().split(/\s+/)[0]),
@@ -4143,8 +4371,8 @@ function settleOpenTools(events) {
   for (const e of events) if (e && e.type === 'tool' && e.id) { if (e.status === 'running') open.add(e.id); else open.delete(e.id); }
   const pending = new Set();
   for (const e of events) { if (e?.type === 'permission') pending.add(e.requestId); if (e?.type === 'permission_resolved') pending.delete(e.requestId); }
-  return events.concat([...open].map((id) => ({ type: 'tool', id, status: 'error', output: 'Did not run: the session stopped before this call finished.' })), [...pending].map((requestId) => ({ type: 'permission_resolved', requestId, optionId: 'expired' })));
-
+  return events.concat([...open].map((id) => ({ type: 'tool', id, status: 'error', output: 'Did not run: the session stopped before this call finished.' })), [...pending].map((requestId) => ({ type: 'permission_resolved', requestId, optionId: 'expired' })),
+    events.some((e) => e?.type === 'job' || e?.type === 'jobs') ? [{ type: 'jobs', live: [], gone: true, at: Date.now() }] : []);
 }
 
 async function resumeIntoChat(d, { keepPage = false, forceChat = false } = {}) {
@@ -4261,14 +4489,17 @@ function csPaintAgentMenu() {
     csCloseMenus();
     if (b.dataset.act === 'all') setPage('sessions');
     if (b.dataset.act === 'refresh') { sessionsFetchInvalidate(); csLoad(); }
-    if (b.dataset.act === 'hide') setSessionsColumn(false);
+    if (b.dataset.act === 'hide') document.getElementById('cs-collapse').click();
   });
   window.addEventListener('click', (e) => {
     if (e.target.closest && (e.target.closest('.cs-menu') || e.target.closest('#cs-new-caret') || e.target.closest('#cs-kebab'))) return;
     csCloseMenus();
   });
-  document.getElementById('cs-collapse')?.addEventListener('click', () => setSessionsColumn(false));
-  document.getElementById('btn-sessions-col')?.addEventListener('click', () => setSessionsColumn(!sessionsColumnWanted()));
+  const hide = () => { if (drawer === 'sessions') setDrawer(''); else setSessionsColumn(false); };
+  document.getElementById('cs-collapse')?.addEventListener('click', hide);
+  document.getElementById('btn-sessions-col')?.addEventListener('click', toggleSessions);
+  // A chat that was picked is what the drawer was opened for.
+  document.getElementById('cs-list')?.addEventListener('click', (e) => { if (drawer === 'sessions' && e.target.closest('.cs-card') && !e.target.closest('button:not(.cs-card)')) setTimeout(() => setDrawer(''), 0); });
   setInterval(() => {
     if (currentPage !== 'chat' || document.visibilityState !== 'visible' || document.body.dataset.sessionsCol !== 'on') return;
     csLoad();
@@ -4278,8 +4509,6 @@ function csPaintAgentMenu() {
 // ─── Top bar: what the active chat is, and what it is doing right now ───────
 // Working means the agent wrote something within the agents' activity window,
 // not only that its process is up or its reply is open.
-const TCS_VERBS = { edit: 'Editing', read: 'Reading', execute: 'Running', search: 'Searching', fetch: 'Fetching', think: 'Delegating', delete: 'Deleting', move: 'Moving' };
-
 function tcsAgo(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s}s`;
@@ -4290,12 +4519,7 @@ function tcsAgo(ms) {
 
 // Keep activity categorical so commands and file paths cannot squeeze the header.
 function tcsActivity(t, s) {
-  const items = Array.isArray(s.items) ? s.items : [];
-  const last = items[items.length - 1];
-  const tool = [...items].reverse().find((it) => it && it.kind === 'tool' && it.status === 'running');
-  if (tool) return TCS_VERBS[tool.toolKind] || 'Using tools';
-  if (last && last.kind === 'text' && last.open) return 'Writing';
-  return 'Thinking';
+  return window.HuskChatEvents.threadActivity(s);
 }
 
 // One reading of the active chat: who it is, where, and what it is doing.
@@ -4320,6 +4544,9 @@ function chatStatusOf(t) {
     const since = now - (t.turnAt || now);
     if (quiet >= window.husk.agents.activeMs) st = { key: 'quiet', text: `No output for ${tcsAgo(quiet)}`, why: `${cli} has a reply open but has written nothing for ${tcsAgo(quiet)}. Stop it from the composer if it is stuck` };
     else st = { key: 'working', text: `Working: ${tcsActivity(t, s)}`, time: tcsAgo(since), why: `${cli} is writing output right now, ${tcsAgo(since)} into this reply` };
+  } else if (chatJobsRunning(t)) {
+    const jobs = window.HuskChatEvents.runningJobs(s);
+    st = { key: 'working', text: `${chatJobsRunning(t)} running`, time: tcsAgo(now - Math.min(...jobs.map((j) => j.startedAt))), why: `${cli} has answered, and what it started is still running: ${jobs.map((j) => j.title).join(', ')}` };
   } else if (!items.some((it) => it && it.kind === 'user')) st = { key: 'ready', text: 'Ready', why: `${cli} is running and waiting for your first message` };
   else st = { key: 'idle', text: 'Idle', time: t.chatEventAt && now - t.chatEventAt >= 60000 ? tcsAgo(now - t.chatEventAt) : '', why: `${cli} finished and is waiting for your next message` };
   const detail = [
@@ -4331,8 +4558,8 @@ function chatStatusOf(t) {
     t.chatStartedAt ? `Started: ${new Date(t.chatStartedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '',
   ].filter(Boolean).join('\n');
   // The project chip beside the line already names the project's own folder.
-  const project = projectsCache.find((p) => p && p.id === activeProjectId);
-  const dir = project && project.path === dirFull ? '' : csBase(dirFull);
+  const project = projectForDir(dirFull);
+  const dir = !project || project.path === dirFull || project.realPath === dirFull ? '' : csBase(dirFull);
   return { cli, model, dir, st, detail };
 }
 
@@ -4423,6 +4650,12 @@ function adoptChatTitle(tab, title) {
 // is dropped and none lands twice.
 const chatRestoreBuffers = new Map();
 
+// The newest reply in a chat, whole, for CLIs that only stream it.
+function lastReply(tab) {
+  const items = tab.chat.getState().items || [];
+  return [...items].reverse().find((it) => it.kind === 'text')?.text || '';
+}
+
 if (window.husk.chat) {
   window.husk.chat.onEvent((tabId, ev) => {
     const buf = chatRestoreBuffers.get(tabId);
@@ -4438,6 +4671,12 @@ if (window.husk.chat) {
     }
     if (ev && ev.type === 'title') adoptChatTitle(tab, ev.title);
     tab.chat.apply(ev);
+    if (ev?.type === 'text_final') window.HuskPreview.read(tabId, ev.text);
+    else if (ev?.type === 'tool' && ev.output) {
+      const call = (tab.chat.getState().items || []).find((it) => it.kind === 'tool' && it.id === ev.id);
+      if (call?.toolKind === 'execute') window.HuskPreview.read(tabId, ev.output);
+    }
+    else if (ev?.type === 'turn_end') window.HuskPreview.read(tabId, lastReply(tab));
     if (ev?.type === 'turn_end' && tab.restartAfterReply) {
       const restart = tab.restartAfterReply; tab.restartAfterReply = null;
       tab.chat.flush();
@@ -4628,7 +4867,7 @@ function setPage(name, opts = {}) {
   saveRouteState();
   applyPageShell(name);
   wsSyncRailSuppression();
-  if (name === 'chat') { renderChatsPanelSessions(); csLoad(); setTimeout(fitNow, 30); focusActiveChat(); }
+  if (name === 'chat') { window.HuskPreview.arrive(activeTabId); renderChatsPanelSessions(); csLoad(); setTimeout(fitNow, 30); focusActiveChat(); }
   refreshTopbarChatStat();
   if (name === 'agents') renderAgents();
   if (name === 'workflows') renderWorkflows();
@@ -4741,11 +4980,13 @@ function syncRailToggleTitle() {
 function syncStatusToggleTitle() {
   const t = $('#btn-status-toggle');
   if (!t) return;
-  t.title = document.body.dataset.status === 'collapsed' ? 'Expand the side panel' : 'Collapse the side panel';
+  const shown = folded.status ? drawer === 'status' : document.body.dataset.status !== 'collapsed';
+  t.title = shown ? 'Collapse the side panel' : 'Expand the side panel';
 }
 // Rail is permanently icon-only.
 
 async function toggleStatusPanel() {
+  if (folded.status) { setDrawer(drawer === 'status' ? '' : 'status'); return; }
   const collapsed = document.body.dataset.status === 'collapsed';
   document.body.dataset.status = collapsed ? 'expanded' : 'collapsed';
   syncStatusToggleTitle();
@@ -4881,13 +5122,14 @@ for (const column of LEFT_COLUMNS) {
     }
   });
 }
-// The changes panel resizes from its left edge; the chat keeps at least CANVAS_CHAT_MIN.
-const CANVAS_MIN = 320, CANVAS_CHAT_MIN = 320;
+// The panel beside the chat resizes from its left edge, and keeps its share of the
+// room whatever the window does. The chat keeps at least CANVAS_CHAT_MIN.
+const CANVAS_MIN = 320, CANVAS_CHAT_MIN = 360;
 function applyCanvasWidth() {
   const stage = document.querySelector('.chat-stage');
   if (!stage) return;
-  const n = Number(cfg && cfg.canvasWidth);
-  if (cfg && cfg.canvasWidth != null && Number.isFinite(n)) stage.style.setProperty('--cc-w-user', `${Math.round(Math.max(CANVAS_MIN, n))}px`);
+  const n = Number(cfg && cfg.canvasShare);
+  if (n > 0 && n < 1) stage.style.setProperty('--cc-w-user', `${n * 100}%`);
   else stage.style.removeProperty('--cc-w-user');
 }
 (function wireCanvasResize() {
@@ -4903,7 +5145,10 @@ function applyCanvasWidth() {
     grip.setAttribute('aria-valuenow', width);
     if (!frame) frame = requestAnimationFrame(() => { frame = null; fitNow(); });
   };
-  const save = async (value) => { try { cfg = await window.husk.config.set({ canvasWidth: value }); } catch (_) {} };
+  const save = async (value) => {
+    const canvasShare = value && Math.round(value / stage.getBoundingClientRect().width * 1000) / 1000;
+    try { cfg = await window.husk.config.set({ canvasShare }); applyCanvasWidth(); } catch (_) {}
+  };
   const move = (event) => { if (dragging) apply(stage.getBoundingClientRect().right - event.clientX); };
   const stop = () => {
     if (!dragging) return;
@@ -5379,7 +5624,8 @@ function workRoot() {
   const ws = (lastStats && lastStats.workspace) || {};
   const tab = TABS.get(activeTabId);
   const path = (tab && tab.cwd) || (chatSubBase && chatSubBase.dir) || (project ? project.path : '') || ws.cwd || (cfg && cfg.agentCwd) || huskHome || '';
-  const name = (project && project.name) || ws.name || (path ? path.split('/').filter(Boolean).pop() : '');
+  const own = projectForDir(path);
+  const name = (own && own.name) || (path ? path.split('/').filter(Boolean).pop() : ws.name || '');
   return { path, name };
 }
 
@@ -6025,7 +6271,7 @@ async function openProject(id) {
   let selectedPath = selected?.path;
   if (selectedPath) { selectedPath = await usableFolder(selectedPath); if (!selectedPath) return; }
   if (selected && selectedPath !== selected.path) {
-    await window.husk.config.set({ projects: projectsCache.map((p) => p.id === id ? { ...p, path: selectedPath } : p) });
+    await window.husk.config.set({ projects: projectsCache.map(({ realPath: _real, ...p }) => p.id === id ? { ...p, path: selectedPath } : p) });
   }
   const res = await window.husk.projects.setActive(id);
   if (!res || !res.ok) return;
@@ -6048,8 +6294,8 @@ async function clearActiveProject() {
   const res = await window.husk.projects.clearActive();
   if (!res || !res.ok) { toast((res && res.error) || 'Could not leave project', 'error'); return; }
   activeProjectId = null;
+  await restartPty({ cwd: (cfg && cfg.agentCwd) || huskHome });
   await refreshProjectsState();
-  await restartPty({ cwd: null });
   toast('Left project; the agent runs in your home folder', 'success');
 }
 
@@ -6073,15 +6319,39 @@ async function refreshProjectsState() {
   setChatSubBase({ tool: cmdShort, dir: cwdLabel });
 }
 
+// The saved project a folder belongs to: its own, else the nearest one above it.
+function projectForDir(dir) {
+  const at = String(dir || '');
+  const roots = (p) => [p.path, p.realPath].filter(Boolean);
+  const within = (root) => at === root || at.startsWith(root.replace(/[\\/]+$/, '') + (root.includes('\\') ? '\\' : '/'));
+  return projectsCache.filter((p) => p && roots(p).some(within)).sort((a, b) => b.path.length - a.path.length)[0] || null;
+}
+
+// The open chat decides the active project, so what the bar names is also
+// where new chats, Files and Source work. A folder outside every saved project
+// leaves the last one active and is named on its own.
+async function followChatProject() {
+  const tab = TABS.get(activeTabId);
+  updateActiveProjectChip();
+  if (!tab || tab.isShell || !tab.cwd) return;
+  const project = projectForDir(tab.cwd);
+  if (!project || project.id === activeProjectId) return;
+  const res = await window.husk.projects.setActive(project.id);
+  if (res && res.ok) await refreshProjectsState();
+}
+
 function updateActiveProjectChip() {
   const chip = document.getElementById('topbar-project');
   const label = document.getElementById('topbar-project-name');
   if (!chip || !label) return;
-  const active = projectsCache.find((p) => p.id === activeProjectId);
-  if (!active) { chip.hidden = true; label.textContent = ''; return; }
+  const tab = TABS.get(activeTabId);
+  const dir = tab && !tab.isShell ? tab.cwd : '';
+  const active = dir ? projectForDir(dir) : projectsCache.find((p) => p.id === activeProjectId);
+  if (!active && !dir) { chip.hidden = true; label.textContent = ''; return; }
   chip.hidden = false;
-  label.textContent = active.name;
-  chip.title = `Active project: ${active.name}\n${active.path}\nClick to manage projects`;
+  label.textContent = active ? active.name : csBase(dir);
+  chip.title = active ? `Project: ${active.name}\n${active.path}\nClick to manage projects`
+    : `Folder: ${dir}\nNot a saved project. Click to manage projects`;
 }
 
 async function deleteProject(id, name) {
@@ -7936,7 +8206,6 @@ async function saveWorkflow(opts = {}) {
 
 // Run view
 const wfStepTimers = {};   // nodeId -> { interval, startedAt }
-let wfLastRunningNode = null;
 
 function wfClearTimers() {
   Object.values(wfStepTimers).forEach((t) => { try { clearInterval(t.interval); } catch (_) {} });
@@ -7969,13 +8238,6 @@ function wfAllNodes(graph) {
   }
   nodes.forEach((n) => { if (!seen.has(n.id)) order.push(n); });
   return order;
-}
-
-function wfActIcon(kind) {
-  if (kind === 'tool') return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.7 2.7-2-2 2.7-2.7z"/></svg>`;
-  if (kind === 'text') return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>`;
-  if (kind === 'error') return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>`;
-  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/></svg>`;
 }
 
 function wfSetProgress(done, total, pctOverride) {
@@ -9930,28 +10192,6 @@ async function activateProfile(id) {
   }
 }
 
-async function deactivateProfile(id) {
-  const res = await window.husk.profiles.deactivate(id);
-  if (!res || !res.ok) return;
-  cfg = await window.husk.config.get();
-  updateActiveChatProfile();
-  if (!agentsPageOpen()) return;
-  agPaintCounts();
-  const row = agRowEl(id);
-  if (row) {
-    row.classList.remove('is-pinned');
-    agSyncRowLabels(id, false);
-  }
-}
-
-async function activateAllProfiles() {
-  const res = await window.husk.profiles.setActive(profilesCache.map((p) => p.id).filter(Boolean));
-  if (!res || !res.ok) return;
-  cfg = await window.husk.config.get();
-  if (agentsPageOpen()) paintAgents();
-  updateActiveChatProfile();
-}
-
 async function deactivateAllProfiles() {
   const res = await window.husk.profiles.setActive([]);
   if (!res || !res.ok) return;
@@ -11141,13 +11381,6 @@ function cancelPromptEdit() {
   paintPrompts(promptsCache, ($('#prompts-search') || {}).value || '');
 }
 
-// Frontmatter is the file's bookkeeping and has its own fields, so the editor
-// shows the prompt itself rather than the header it was stored behind.
-function stripPromptFrontmatter(text) {
-  const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(String(text || ''));
-  return (m ? String(text).slice(m[0].length) : String(text || '')).replace(/^\n+/, '');
-}
-
 async function savePromptEdit(original) {
   const nameEl = $('#pr-edit-name');
   const descEl = $('#pr-edit-desc');
@@ -11495,25 +11728,6 @@ function applyPromptsLabels() {
     skillsSub.textContent = count + 'Shared across your agents; each agent loads enabled skills when relevant';
   }
 }
-async function injectPromptToChat(content) {
-  if (!content) return;
-  const trimmed = String(content).replace(/^---[\s\S]*?---\n?/, '').trim();
-  if (!trimmed) return;
-  setPage('chat');
-  if (await offerToChatComposer(trimmed)) return;
-  // With no chat open, launch the agent with this prompt as its initial input.
-  // Otherwise paste into the running PTY. The test is the live tab, not the
-  // welcome screen, which can still be painted over a chat that is already up.
-  if (!TABS.size && $('#chat-empty')?.classList.contains('show')) {
-    await launchAgent({ initialPrompt: trimmed });
-    return;
-  }
-  $('#chat-empty').classList.remove('show');
-  setTimeout(() => {
-    try { window.husk.pty.write(trimmed); } catch (_) {}
-    try { term.focus(); } catch (_) {}
-  }, 60);
-}
 // A source is only worth its own entry in the rail once enough skills share
 // the folder prefix; the rest live under Library.
 const SK_SOURCE_MIN = 3;
@@ -11753,6 +11967,8 @@ $('#sk-bulk').addEventListener('click', async (e) => {
   const btn = e.currentTarget;
   if (btn.disabled) return;
   btn.disabled = true;
+  // An Undo belongs to the flip before this one, so its notice goes first.
+  skBulkNotice?.remove();
   const counts = skPrefixCounts(skillsCache);
   const scope = skScope(skillsCache, counts);
   const turnOn = scope.some((sk) => sk.disabled);
@@ -11771,9 +11987,6 @@ $('#sk-bulk').addEventListener('click', async (e) => {
   // One switch moves many skills, so the notice carries the way back: Undo
   // flips exactly the ones this click flipped.
   if (changed) {
-    // One notice at a time: a second flip replaces the first one's, so the
-    // cards never pile up over the switch they came from.
-    if (skBulkNotice && skBulkNotice.isConnected) dismissNotif(skBulkNotice);
     skBulkNotice = toastAction(`${changed} ${changed === 1 ? 'skill' : 'skills'} ${turnOn ? 'enabled' : 'disabled'} · restart the agent to apply`, 'Undo', async () => {
       let back = 0;
       for (const it of flipped) {
@@ -12029,12 +12242,6 @@ function sxText(node, sel, value) {
 // property, so assigning it to an SVG node sets an expando and leaves the
 // attribute in place.
 function sxShow(el, on) { if (el) el.toggleAttribute('hidden', !on); }
-
-// A short label for a machine value that has to fit a fixed cell.
-function sxClip(s, max) {
-  const t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
-}
 
 async function sxCopy(value, label) {
   try { await navigator.clipboard.writeText(String(value || '')); toast(`${label} copied`, 'success'); }
@@ -12848,7 +13055,10 @@ async function sxDelete() {
   sxDeleting = true;
   sxPausePoll(true);
   try {
-    const res = await window.husk.sessions.delete(paths);
+    const res = await window.husk.sessions.delete(paths.map((p) => {
+      const s = sx.cache.find((row) => row.path === p) || {};
+      return { path: p, agent: s.agent, id: s.id };
+    }));
     if (res && res.cancelled) return false;
     if (!res || (!res.ok && !res.deleted)) { toast((res && res.error) || 'Delete failed', 'error'); return false; }
     toast(`Deleted ${res.deleted} session${res.deleted === 1 ? '' : 's'}`, 'success');
@@ -14541,17 +14751,6 @@ function fxActivateRow() {
   if (path) fxOpenFile(path, fx.gitByPath.get(path) || '');
 }
 
-function fxSyncActiveKey() {
-  const rows = $('#fx-list').children;
-  for (let i = 0; i < rows.length; i++) {
-    if (!rows[i].classList) continue;
-    rows[i].classList.toggle('is-active-key', i === fx.activeKey);
-    rows[i].classList.toggle('is-selected', rows[i].dataset && rows[i].dataset.path === fx.selected);
-  }
-  const active = rows[fx.activeKey];
-  if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
-}
-
 function fxShowEmptyPreview(msg) {
   const empty = $('#fx-preview-empty');
   const body = $('#fx-preview-body');
@@ -15183,6 +15382,8 @@ async function paintDefaultChatCli() {
   const select = $('#pref-default-cli');
   let agents = [];
   try { agents = ((await window.husk.agents.detect()).agents || []).filter((agent) => agent.available); } catch (_) {}
+  paintCliVisibility(agents);
+  agents = agents.filter((agent) => !cliHidden(agent.command));
   const current = cfg.agentCommand || 'claude';
   select.replaceChildren();
   if (!agents.some((agent) => agent.command === current)) agents.unshift({ command: current, label: current });
@@ -15194,10 +15395,71 @@ async function paintDefaultChatCli() {
   }
   select.value = current;
 }
+// One switch per installed CLI. The default chat CLI cannot be hidden.
+function paintCliVisibility(agents) {
+  const list = $('#pref-cli-visibility');
+  if (!list) return;
+  const def = String(cfg.agentCommand || 'claude').trim().split(/\s+/)[0];
+  list.replaceChildren(...agents.map((agent) => {
+    const row = csEl('label', 'pref-row');
+    const text = csEl('span', 'pref-row-text');
+    text.append(csEl('span', 'pref-label', agent.label || agent.command),
+      csEl('span', 'pref-desc', agent.command === def ? 'Your default chat CLI. Pick another default to hide it.' : 'Show its chats, sessions and menu entries.'));
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.dataset.cli = agent.command;
+    box.checked = !cliHidden(agent.command);
+    box.disabled = agent.command === def && box.checked;
+    box.addEventListener('change', async () => {
+      const hidden = new Set(Array.isArray(cfg.hiddenClis) ? cfg.hiddenClis : []);
+      if (box.checked) hidden.delete(agent.command); else hidden.add(agent.command);
+      cfg = await window.husk.config.set({ hiddenClis: [...hidden] });
+      sessionsFetchInvalidate();
+      await refreshAgentMenu();
+      paintDefaultChatCli();
+      refreshRecentList();
+      if (currentPage === 'sessions') sxLoad();
+      prefsSaved();
+    });
+    row.append(text, box);
+    return row;
+  }));
+}
+// When agents may open the browser, and the isolated one websites open in.
+const BROWSER_OPEN = {
+  auto: 'Pages open by themselves. A website you did not mention asks once.',
+  ask: 'Husk asks in the chat first, unless your message names the page.',
+  never: 'Agents are left without the browser. You can still open pages yourself.',
+};
+function paintBrowserPrefs() {
+  const mode = BROWSER_OPEN[cfg.browserOpen] ? cfg.browserOpen : 'auto';
+  for (const radio of $$('input[name="pref-browser-open"]')) radio.checked = radio.value === mode;
+  $('#pref-browser-open-desc').textContent = BROWSER_OPEN[mode];
+}
+// Docker is asked only when someone looks.
+async function paintBrowserBox() {
+  const { need, says, alone } = await window.husk.browser.status();
+  $('#pref-browser-get').hidden = need !== 'image';
+  $('#pref-browser-have').hidden = !!need;
+  $('#pref-browser-box-desc').textContent = need && need !== 'image' ? says : `Websites open in a Docker container of their own, without your files or your home network. ${need ? 'Husk downloads the browser once, about 450 MB.' : `It closes with the chat, or after 30 idle minutes.${alone ? ' The browser\'s own sandbox is off, because this Docker does not allow it.' : ''}`}`;
+}
+$('#pref-browser-open').addEventListener('change', async (e) => { cfg = await window.husk.config.set({ browserOpen: e.target.value }); paintBrowserPrefs(); prefsSaved(); });
+$('#pref-browser-get').addEventListener('click', async (e) => {
+  const get = e.currentTarget;
+  const error = $('#pref-browser-error');
+  get.disabled = true; get.textContent = 'Downloading'; error.hidden = true;
+  const res = await window.husk.browser.prepare().catch(() => null);
+  get.disabled = false; get.textContent = 'Download';
+  if (!res?.ok) { error.textContent = res?.error || 'It could not be downloaded.'; error.hidden = false; return; }
+  window.HuskPreview.ready();
+  await paintBrowserBox();
+});
+$('#pref-browser-remove').addEventListener('click', async () => { await window.husk.browser.remove(); await paintBrowserBox(); });
 $('#pref-default-cli').addEventListener('change', async (e) => {
   const command = e.target.value;
   if (!command) return;
   cfg = await window.husk.config.set({ agentCommand: command });
+  window.husk.agents.detect().then((r) => paintCliVisibility((r.agents || []).filter((a) => a.available))).catch(() => {});
   prefsSaved();
 });
 function bindPrefs() {
@@ -15209,6 +15471,7 @@ function bindPrefs() {
   if ($('#pref-agent-base-url')) $('#pref-agent-base-url').value = cfg.agentBaseUrl || '';
   if ($('#pref-agent-api-key')) $('#pref-agent-api-key').value = cfg.agentApiKey || '';
   if ($('#pref-agent-model')) $('#pref-agent-model').value = cfg.agentModel || '';
+  paintBrowserPrefs();
   syncConnectionFields();
   bindOrchestratorConfig();
   $('#pref-recap').checked = cfg.recap !== false;
@@ -15435,6 +15698,7 @@ function showPrefsSection(section) {
   });
   $$('.pref-section').forEach((el) => el.classList.toggle('active', el.dataset.prefsSection === section));
   $('#prefs-content').scrollTop = 0;
+  if (section === 'browser') paintBrowserBox();
 }
 function filterPreferences(query) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -16280,7 +16544,7 @@ async function refreshRecentList() {
 // Presentation pass over the freshly painted Recent list: a just-active
 // session that has no real name yet breathes thinking dots, and the first
 // paint of its earned name types in. Older unnamed sessions keep their
-// placeholder text (nothing is brewing for them anymore).
+// placeholder text.
 const railTitleSeen = new Map(); // session id -> last title painted
 const RAIL_NAMING_WINDOW_MS = 3 * 60 * 1000;
 function animateRecentTitles(wrap, sessions) {
@@ -16448,12 +16712,6 @@ async function reloadMcpProjectState() {
   if (!mcpProject) { mcpScope = 'global'; mcpProjectState = null; return; }
   try { mcpProjectState = await window.husk.mcp.projectGet(mcpProject.path); }
   catch (_) { mcpProjectState = null; }
-}
-
-function mcpRowState(id) {
-  const rows = (mcpProjectState && mcpProjectState.rows) || [];
-  const row = rows.find((r) => r.id === id);
-  return row ? row.state : 'inherit';
 }
 
 function paintMcpScope() {
@@ -17538,7 +17796,11 @@ async function refreshAgentMenu() {
   // detect() returns { agents, tools, platform } as of v0.3. Also support
   // the older bare-array shape so a renderer running against an older main
   // (e.g. partial upgrade) still works.
-  agentsCache = Array.isArray(r) ? r : (r && Array.isArray(r.agents) ? r.agents : []);
+  agentsCache = (Array.isArray(r) ? r : (r && Array.isArray(r.agents) ? r.agents : [])).filter((a) => !cliHidden(a && a.command));
+}
+// A CLI the user hid in Preferences stays out of every menu and list.
+function cliHidden(command) {
+  return !!(cfg && Array.isArray(cfg.hiddenClis) && cfg.hiddenClis.includes(command));
 }
 // The zoom level is applied immediately in the keydown handler; the toast and
 // the terminal refit are debounced so a rapid burst settles to one fit (and
@@ -17595,6 +17857,7 @@ if (window.husk.ui && typeof window.husk.ui.onMenuCommand === 'function') {
     if (cmd === 'page') setPage(arg);
     else if (cmd === 'help') window.HuskHelp.open(arg);
     else if (cmd === 'new-chat') { setPage('chat'); openNewChatTab(); }
+    else if (cmd === 'find') { const tab = TABS.get(activeTabId); if (tab && currentPage === 'chat') openFind(tab); }
     else if (cmd === 'new-terminal') openTerminalTab();
     else if (cmd === 'open-folder') {
       let picked = null;
@@ -17603,7 +17866,7 @@ if (window.husk.ui && typeof window.husk.ui.onMenuCommand === 'function') {
       if (cwd) { setPage('chat'); openNewChatTab({ cwd }); }
     } else if (cmd === 'toggle-sessions') {
       if (currentPage !== 'chat') setPage('chat');
-      setSessionsColumn(!sessionsColumnWanted());
+      toggleSessions();
     } else if (cmd === 'toggle-status') {
       if (currentPage !== 'chat') setPage('chat');
       toggleStatusPanel();
@@ -18427,6 +18690,7 @@ const agentMap = {
   timer: null, ticker: null, loading: false, inflight: false,
   sig: '', view: [], supported: true, error: '',
   feed: { sessionId: '', entries: [], model: '', busy: false },
+  activity: false,
   // Graph view: the camera, the ids already drawn (so only genuinely new agents
   // animate in), and the live element maps a repaint reconciles against.
   chats: [],
@@ -19723,6 +19987,7 @@ function amPaintFeed() {
   const feed = $('#am-d-feed');
   if (!feed) return;
   const f = agentMap.feed;
+  if (agentMap.activity) { amPaintRun(f); return; }
   if (!f.entries.length) {
     // eslint-disable-next-line no-unsanitized/property -- Static markup.
     feed.innerHTML = `<li class="am-d-feed-empty" role="presentation">${f.busy ? 'Reading the transcript\u2026' : 'No activity recorded yet.'}</li>`;
@@ -19750,31 +20015,461 @@ function amPaintFeed() {
   }
 }
 
+// ─── Run page ────────────────────────────────────────────────────────────────
+// One agent's run painted from its activity feed: the steps over time, each
+// step naming what it touched, and the totals beside them.
+
+const AM_RUN_ICON = {
+  read: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5',
+  find: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  execute: 'M5 7l5 5-5 5M12 17h7',
+  fetch: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
+  think: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M18 6l-2.5 2.5M8.5 15.5L6 18',
+  other: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5',
+  chevron: 'M9 6l6 6-6 6',
+};
+const AM_RUN_TOOLS_MAX = 6;
+const AM_RUN_FILES_MAX = 8;
+
+function amRunSvg(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  const attrs = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.75', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' };
+  for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, v);
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', AM_RUN_ICON[name] || AM_RUN_ICON.other);
+  svg.append(path);
+  return svg;
+}
+
+function amRunInput(e) {
+  if (typeof e.text !== 'string' || e.text[0] !== '{') return null;
+  try {
+    const v = JSON.parse(e.text);
+    return v && typeof v === 'object' ? v : null;
+  } catch (_) { return null; }
+}
+
+// A path inside the agent's folder reads from that folder.
+function amRunRel(p, cwd) {
+  const s = String(p || '');
+  const base = String(cwd || '').replace(/[\\/]+$/, '');
+  return base && s.length > base.length + 1 && s.startsWith(base) && /[\\/]/.test(s[base.length]) ? s.slice(base.length + 1) : s;
+}
+
+function amRunDur(ms) {
+  if (!(ms >= 1000)) return '';
+  const s = ms / 1000;
+  if (s < 10) return `${s.toFixed(1)}s`;
+  if (s < 60) return `${Math.round(s)}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(Math.floor(s % 60)).padStart(2, '0')}s`;
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
+}
+
+// What a step ran against, the file it touched and how long it took.
+function amRunStep(e, cwd) {
+  const parsed = amRunInput(e);
+  const inp = parsed || {};
+  const str = (v) => (typeof v === 'string' ? v : '');
+  const file = amRunRel(str(inp.file_path) || str(inp.notebook_path), cwd);
+  const dir = amRunRel(str(inp.path), cwd);
+  let target = '';
+  if (str(inp.command)) target = inp.command;
+  else if (str(inp.pattern)) target = dir ? `${inp.pattern}  in ${dir}` : inp.pattern;
+  else target = file || amRunRel(e.detail || (parsed ? '' : String(e.text || '').split('\n')[0]), cwd);
+  const kind = /grep|glob|search|find/i.test(e.tool || '') ? 'find' : (AM_RUN_ICON[e.toolKind] ? e.toolKind : 'other');
+  return {
+    inp, parsed: !!parsed, file, kind,
+    target: target.replace(/\s+/g, ' ').trim(),
+    edited: e.toolKind === 'edit' && e.status !== 'error',
+    ms: e.ts && e.endTs && e.endTs >= e.ts ? e.endTs - e.ts : 0,
+  };
+}
+
+// A namespaced tool reads by its own name; the full one stays in the title.
+function amRunToolName(name) {
+  const full = String(name || 'Tool');
+  return full.split('__').pop() || full;
+}
+
+function amRunDiff(before, after) {
+  const pre = csEl('pre', 'am-run-code am-run-diff');
+  for (const [sign, text] of [['-', before], ['+', after]]) {
+    if (!text) continue;
+    for (const line of String(text).split('\n')) pre.append(csEl('span', sign === '-' ? 'is-del' : 'is-add', `${sign} ${line}\n`));
+  }
+  return pre;
+}
+
+function amRunToolBody(e, step) {
+  const body = csEl('div', 'am-run-tool-body');
+  const { inp } = step;
+  const isStr = (v) => typeof v === 'string';
+  const failed = e.status === 'error';
+  if (isStr(inp.command)) {
+    const pre = csEl('pre', `am-run-code am-run-term${failed ? ' is-error' : ''}`);
+    pre.append(csEl('span', 'am-run-term-cmd', inp.command));
+    if (e.output) pre.append('\n', csEl('span', 'am-run-term-out', e.output));
+    body.append(pre);
+    return body;
+  }
+  const shown = new Set(['file_path', 'notebook_path']);
+  const diffs = (Array.isArray(inp.edits) ? inp.edits : [inp]).filter((d) => d && isStr(d.old_string) && isStr(d.new_string));
+  for (const d of diffs) body.append(amRunDiff(d.old_string, d.new_string));
+  if (diffs.length) ['old_string', 'new_string', 'edits'].forEach((k) => shown.add(k));
+  else if (step.edited && isStr(inp.content)) { body.append(amRunDiff('', inp.content)); shown.add('content'); }
+  const rest = Object.entries(inp).filter(([k]) => !shown.has(k));
+  if (rest.length) {
+    const dl = csEl('dl', 'am-run-args');
+    for (const [k, v] of rest) dl.append(csEl('dt', '', k), csEl('dd', '', isStr(v) ? v : JSON.stringify(v)));
+    body.append(dl);
+  } else if (!step.parsed && e.text && e.text.trim() !== step.target) {
+    body.append(csEl('pre', 'am-run-code', e.text));
+  }
+  if (e.output && (failed || !diffs.length)) {
+    body.append(csEl('div', 'am-run-cap', failed ? 'Error' : 'Output'), csEl('pre', `am-run-code${failed ? ' is-error' : ''}`, e.output));
+  }
+  if (!body.childElementCount) body.append(csEl('p', 'am-run-none', 'Nothing recorded for this step.'));
+  return body;
+}
+
+function amRunToolRow(e, key, step, tail, waitWord) {
+  const details = document.createElement('details');
+  details.className = 'am-run-tool';
+  details.dataset.key = key;
+  const failed = e.status === 'error';
+  if (failed) details.classList.add('is-error');
+  if (tail) details.classList.add(`is-${tail}`);
+  const summary = csEl('summary', 'am-run-tool-row');
+  if (e.ts) summary.title = new Date(e.ts).toLocaleTimeString();
+  const icon = csEl('span', 'am-run-tool-ic');
+  icon.append(amRunSvg(step.kind));
+  const end = csEl('span', 'am-run-tool-end', failed ? 'Failed' : tail === 'running' ? 'Running' : tail === 'waiting' ? waitWord : amRunDur(step.ms));
+  const name = csEl('span', 'am-run-tool-name', amRunToolName(e.tool));
+  name.title = e.tool || '';
+  const target = csEl('span', 'am-run-tool-target', step.target);
+  target.title = step.target;
+  const chevron = csEl('span', 'am-run-tool-chev');
+  chevron.append(amRunSvg('chevron'));
+  summary.append(icon, name, target, end, chevron);
+  details.append(summary);
+  // A step's input and output are built when it is first opened.
+  const fill = () => { if (details.childElementCount === 1) details.append(amRunToolBody(e, step)); };
+  details.addEventListener('toggle', () => { if (details.open) fill(); });
+  details.amFill = fill;
+  return details;
+}
+
+function amRunItem(kind, ts, stamp) {
+  const li = csEl('li', `am-run-item k-${kind}`);
+  const time = csEl('time', 'am-run-time', stamp);
+  if (ts) time.dateTime = new Date(ts).toISOString();
+  const body = csEl('div', 'am-run-body');
+  li.append(time, csEl('span', 'am-run-mark'), body);
+  return { li, body };
+}
+
+function amRunStats(a, st, steps, entries, truncated) {
+  const live = st === 'running' || st === 'blocked' || st === 'idle';
+  // Time worked is each prompt to the last thing done for it, so the wait
+  // between two prompts is not counted.
+  let active = 0;
+  let from = 0;
+  let to = 0;
+  for (const e of entries) {
+    if (e.kind === 'user') { active += Math.max(0, to - from); from = 0; to = 0; }
+    for (const t of [e.ts, e.endTs]) if (t) { from = from || t; to = Math.max(to, t); }
+  }
+  active += Math.max(0, to - from);
+  const files = new Map();
+  const tools = new Map();
+  let errors = 0;
+  for (const { e, step } of steps) {
+    tools.set(e.tool || 'Tool', (tools.get(e.tool || 'Tool') || 0) + 1);
+    if (e.status === 'error') errors += 1;
+    if (step.file) files.set(step.file, files.get(step.file) || step.edited);
+  }
+  const stat = (label, value, cls) => {
+    const wrap = csEl('div', `am-run-stat${cls ? ` ${cls}` : ''}`);
+    const dd = csEl('dd', '', value);
+    wrap.append(csEl('dt', '', label), dd);
+    return [wrap, dd];
+  };
+  const [clock, clockValue] = stat(live ? 'Elapsed' : 'Active', live ? amElShort(a.startedAt) : (amRunDur(active) || '-'));
+  if (live) { clockValue.dataset.amTs = String(a.startedAt || 0); clockValue.dataset.amLive = '1'; }
+  $('#am-run-stats').replaceChildren(clock,
+    stat('Steps', truncated ? `${steps.length}+` : steps.length)[0],
+    stat('Files', files.size)[0],
+    stat('Errors', errors, errors ? 'is-fail' : '')[0]);
+
+  const ranked = [...tools].sort((x, y) => y[1] - x[1]);
+  const peak = ranked.length ? ranked[0][1] : 1;
+  $('#am-run-tools-sec').hidden = !ranked.length;
+  const toolRows = ranked.slice(0, AM_RUN_TOOLS_MAX).map(([name, n]) => {
+    const li = document.createElement('li');
+    li.title = name;
+    const bar = csEl('span', 'am-run-tools-bar');
+    const fill = document.createElement('i');
+    fill.style.width = `${Math.max(6, Math.round((n / peak) * 100))}%`;
+    bar.append(fill);
+    li.append(csEl('span', 'am-run-tools-name', amRunToolName(name)), bar, csEl('span', 'am-run-tools-n', n));
+    return li;
+  });
+  if (ranked.length > AM_RUN_TOOLS_MAX) toolRows.push(csEl('li', 'am-run-files-more', `${ranked.length - AM_RUN_TOOLS_MAX} more`));
+  $('#am-run-tools').replaceChildren(...toolRows);
+
+  // Edited files lead: they are what the run changed.
+  const touched = [...files].sort((x, y) => Number(y[1]) - Number(x[1]));
+  $('#am-run-files-sec').hidden = !touched.length;
+  const rows = touched.slice(0, AM_RUN_FILES_MAX).map(([file, edited]) => {
+    const li = csEl('li', edited ? 'is-edited' : '');
+    li.title = edited ? `${file} (edited)` : file;
+    const cut = Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1;
+    li.append(csEl('span', 'am-run-file-mark'), csEl('span', 'am-run-file-dir', file.slice(0, cut)), csEl('span', 'am-run-file-name', file.slice(cut)));
+    return li;
+  });
+  if (touched.length > AM_RUN_FILES_MAX) rows.push(csEl('li', 'am-run-files-more', `${touched.length - AM_RUN_FILES_MAX} more`));
+  $('#am-run-files').replaceChildren(...rows);
+}
+
+// Every step as a bar on the run's own clock: where it started, how long it held.
+function amRunStrip(steps, entries, live) {
+  const strip = $('#am-run-strip');
+  const times = entries.flatMap((e) => [e.ts, e.endTs]).filter(Boolean);
+  const t0 = times.length ? Math.min(...times) : 0;
+  const t1 = live ? Date.now() : (times.length ? Math.max(...times) : 0);
+  const timed = steps.filter(({ e }) => e.ts);
+  strip.hidden = !timed.length || !(t1 > t0);
+  if (strip.hidden) return;
+  const span = t1 - t0;
+  $('#am-run-track').replaceChildren(...timed.map(({ e, step, key, tail }) => {
+    const bar = csEl('button', `am-run-tick${e.status === 'error' ? ' is-error' : ''}${tail ? ` is-${tail}` : ''}`);
+    bar.type = 'button';
+    bar.tabIndex = -1;
+    bar.dataset.key = key;
+    const end = e.endTs || (tail ? t1 : e.ts);
+    bar.style.left = `${((e.ts - t0) / span) * 100}%`;
+    bar.style.width = `${(Math.max(0, end - e.ts) / span) * 100}%`;
+    bar.title = `${amRunToolName(e.tool)}${step.target ? `: ${step.target.slice(0, 120)}` : ''}`;
+    bar.setAttribute('aria-label', bar.title);
+    return bar;
+  }));
+  $('#am-run-t0').textContent = amWhen(t0);
+  $('#am-run-t1').textContent = live ? 'now' : amWhen(t1);
+}
+
+function amRunReveal(key) {
+  const row = Array.from($$('#am-run-log details')).find((el) => el.dataset.key === key);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  row.classList.remove('is-flash');
+  void row.offsetWidth;
+  row.classList.add('is-flash');
+  row.querySelector('summary').focus({ preventScroll: true });
+}
+
+function amRunSyncLatest() {
+  const main = $('#am-run-main');
+  $('#am-run-latest').hidden = main.scrollHeight - main.scrollTop - main.clientHeight < 160;
+}
+
+function amPaintRun(f) {
+  const log = $('#am-run-log');
+  const main = $('#am-run-main');
+  const a = agentMap.rows.find((row) => row.id === agentMap.selected);
+  $('#am-run-note').hidden = !f.truncated;
+  if (!a || !f.entries.length) {
+    const text = f.busy ? 'Reading the transcript...' : f.error ? 'Could not read this transcript.' : 'No activity recorded yet.';
+    log.replaceChildren(csEl('li', 'am-run-empty', text));
+    $('#am-run-strip').hidden = true;
+    if (a) amRunStats(a, amStateOf(a), [], [], false);
+    amRunSyncLatest();
+    return;
+  }
+  const st = amStateOf(a);
+  const live = st === 'running' || st === 'blocked' || st === 'idle';
+  const atBottom = main.scrollHeight - main.scrollTop - main.clientHeight < 48;
+  const position = main.scrollTop;
+  const expanded = new Set(Array.from(log.querySelectorAll('details[open]'), (el) => el.dataset.key));
+  const focusedKey = document.activeElement.closest?.('#am-run-log details')?.dataset.key;
+  const waitWord = a.wait && a.wait.kind === 'permission' ? 'Needs approval' : 'Waiting on you';
+  // A call with no result is still in flight until the agent speaks after it.
+  const lastTalk = f.entries.reduce((at, e, i) => (e.kind === 'tool' ? at : i), -1);
+  let shownStamp = '';
+  const stampOf = (ts) => {
+    const stamp = ts ? amWhen(ts) : '';
+    if (!stamp || stamp === shownStamp) return '';
+    shownStamp = stamp;
+    return stamp;
+  };
+
+  const steps = [];
+  const items = [];
+  let group = null;
+  f.entries.forEach((e, index) => {
+    if (e.kind !== 'tool') {
+      group = null;
+      const stamp = stampOf(e.ts);
+      items.push({
+        sig: JSON.stringify([e.kind, e.ts, e.text, stamp]),
+        build: () => {
+          const { li, body } = amRunItem(e.kind, e.ts, stamp);
+          body.append(csEl('div', 'am-run-who', e.kind === 'user' ? 'Prompt' : 'Agent'));
+          const message = csEl('div', 'am-activity-message');
+          if (e.kind === 'user') message.textContent = e.text;
+          // eslint-disable-next-line no-unsanitized/property -- renderMarkdown escapes its source before adding tags.
+          else message.innerHTML = renderMarkdown(e.text);
+          body.append(message);
+          return li;
+        },
+      });
+      return;
+    }
+    const open = index > lastTalk && e.output === undefined && e.status !== 'error';
+    const row = {
+      e, key: e.id || `tool-${index}`, step: amRunStep(e, a.cwd),
+      tail: open && st === 'running' ? 'running' : open && st === 'blocked' ? 'waiting' : '',
+    };
+    steps.push(row);
+    if (!group) {
+      const rows = [];
+      const stamp = stampOf(e.ts);
+      group = rows;
+      items.push({
+        get sig() { return JSON.stringify([stamp, waitWord, rows.map((r) => [r.e, r.tail])]); },
+        build: () => {
+          const { li, body } = amRunItem('tools', e.ts, stamp);
+          const block = csEl('div', 'am-run-block');
+          for (const r of rows) {
+            const el = amRunToolRow(r.e, r.key, r.step, r.tail, waitWord);
+            if (expanded.has(r.key)) { el.amFill(); el.open = true; }
+            block.append(el);
+          }
+          body.append(block);
+          return li;
+        },
+      });
+    }
+    group.push(row);
+  });
+
+  // The run closes on where it stands now.
+  const lastTs = Math.max(0, ...f.entries.flatMap((e) => [e.ts, e.endTs]).filter(Boolean));
+  const stand = { running: 'Working', blocked: 'Waiting on you', idle: 'Idle', failed: 'Failed', ready: 'Done, ready for you' }[st] || 'Finished';
+  const standSub = st === 'blocked' ? amWaitText(a)
+    : !lastTs ? ''
+    : live ? `last step ${agentAgeLabel(lastTs) === 'now' ? 'just now' : `${agentAgeLabel(lastTs)} ago`}`
+    : amWhen(lastTs);
+  items.push({
+    sig: JSON.stringify(['now', st, stand, standSub]),
+    build: () => {
+      const { li, body } = amRunItem(`now is-${st}`, 0, '');
+      body.append(csEl('span', 'am-run-now-label', stand));
+      if (standSub) body.append(csEl('span', 'am-run-now-sub', standSub));
+      return li;
+    },
+  });
+
+  // Only the items that changed are rebuilt, so a selection, an open row and a
+  // scrolled output outside them stay as they are.
+  const olds = Array.from(log.children);
+  items.forEach((item, i) => {
+    const old = olds[i];
+    const sig = item.sig;
+    if (old && old.amSig === sig) return;
+    const li = item.build();
+    li.amSig = sig;
+    if (old) old.replaceWith(li); else log.append(li);
+  });
+  for (const extra of olds.slice(items.length)) extra.remove();
+
+  amRunStats(a, st, steps, f.entries, !!f.truncated);
+  amRunStrip(steps, f.entries, live);
+  if (focusedKey && !log.contains(document.activeElement)) {
+    const focus = Array.from(log.querySelectorAll('details')).find((el) => el.dataset.key === focusedKey);
+    focus?.querySelector('summary')?.focus({ preventScroll: true });
+  }
+  main.scrollTop = atBottom && f.painted ? main.scrollHeight : position;
+  f.painted = true;
+  amRunSyncLatest();
+}
+
+// The page's own heading, read off the same agent the detail pane shows.
+function amPaintRunHead(a, st) {
+  const pill = $('#am-d-state');
+  const state = $('#am-run-state');
+  state.className = pill.className;
+  state.textContent = pill.textContent;
+  $('#am-run-clock').textContent = [amProjectName(a.cwd), a.startedAt ? `started ${amWhen(a.startedAt)}` : ''].filter(Boolean).join(' · ');
+  $('#am-run-name').textContent = a.name || a.id || 'agent';
+  $('#am-run-crumb').textContent = [amProjectName(a.cwd), a.name || a.id || 'agent'].filter(Boolean).join('  /  ');
+  const intent = $('#am-run-intent');
+  intent.textContent = $('#am-d-intent').textContent;
+  intent.hidden = $('#am-d-intent').hidden;
+  const doing = st === 'running' ? String(a.detail || '').trim() : '';
+  $('#am-run-now').hidden = !doing || doing === intent.textContent.trim();
+  $('#am-run-now-text').textContent = doing;
+  $('#am-run-wait').hidden = st !== 'blocked';
+  $('#am-run-wait-v').textContent = st === 'blocked' ? amWaitText(a) : '';
+  const open = $('#am-d-open');
+  const respond = $('#am-run-respond');
+  respond.textContent = open.textContent;
+  respond.disabled = open.disabled;
+  respond.title = open.title;
+}
+
+$('#am-run-respond').addEventListener('click', () => $('#am-d-open').click());
+$('#am-run-track').addEventListener('click', (e) => {
+  const tick = e.target.closest('.am-run-tick');
+  if (tick) amRunReveal(tick.dataset.key);
+});
+$('#am-run-main').addEventListener('scroll', amRunSyncLatest, { passive: true });
+$('#am-run-latest').addEventListener('click', () => {
+  const main = $('#am-run-main');
+  main.scrollTo({ top: main.scrollHeight, behavior: 'smooth' });
+});
+
 async function amFetchFeed(a) {
-  // An agent that runs inside a chat owns no session, so its conversation is
-  // read by the file it writes. Either one identifies the feed on screen.
-  const key = a ? (a.sessionId || a.transcript || '') : '';
-  if (!key) return;
+  const source = a && (a.sessionId || a.transcript);
+  const key = a ? JSON.stringify([a.id, source, agentMap.activity]) : '';
+  if (agentMap.feed.sessionId !== key) {
+    agentMap.feed = { sessionId: key, entries: [], model: '', busy: !!source };
+    const feed = $('#am-d-feed');
+    feed.replaceChildren();
+    delete feed.dataset.last;
+    if (agentMap.activity) $('#am-run-main').scrollTop = 0;
+    amPaintFeed();
+  } else {
+    if (!source || agentMap.feed.busy) return;
+    agentMap.feed.busy = true;
+  }
+  if (!source) return;
   const f = agentMap.feed;
-  if (f.busy) return;
-  f.busy = true;
-  if (f.sessionId !== key) { f.sessionId = key; f.entries = []; f.model = ''; const feed = $('#am-d-feed'); if (feed) feed.dataset.last = ''; amPaintFeed(); }
   let res = null;
   try {
-    res = await window.husk.bgAgents.peek(a.sessionId
-      ? { sessionId: a.sessionId, cwd: a.cwd || '' }
-      : { transcript: a.transcript });
+    const target = a.sessionId ? { sessionId: a.sessionId, cwd: a.cwd || '' } : { transcript: a.transcript };
+    res = await window.husk.bgAgents.peek({ ...target, activity: agentMap.activity });
   } catch (_) { res = null; }
+  if (agentMap.feed !== f || agentMap.selected !== a.id || $('#agent-map').hidden) return;
   f.busy = false;
-  if (!res || res.ok === false || f.sessionId !== key) { amPaintFeed(); return; }
-  f.entries = Array.isArray(res.entries) ? res.entries : [];
-  if (res.model) f.model = res.model;
-  amPaintFeed();
+  const entries = Array.isArray(res?.entries) ? res.entries : [];
+  const error = !res || res.ok === false;
+  const stand = `${amStateOf(a)}|${amWaitText(a)}`;
+  if (error || !agentMap.activity || f.error || !f.painted || f.truncated !== res.truncated || f.stand !== stand
+      || JSON.stringify(entries) !== JSON.stringify(f.entries)) {
+    f.error = error;
+    f.stand = stand;
+    f.truncated = res?.truncated;
+    if (!error) f.entries = entries;
+    amPaintFeed();
+  }
+  if (res?.model) f.model = res.model;
   amPaintFacts(a);
 }
 
 function amPaintFacts(a) {
-  const feedKey = a.sessionId || a.transcript || '';
+  const feedKey = JSON.stringify([a.id, a.sessionId || a.transcript, agentMap.activity]);
   const facts = [
     amProjectName(a.cwd) ? ['project', amProjectName(a.cwd)] : null,
     // The run tells the reader which fan-out this one belongs to, which is what
@@ -19840,9 +20535,11 @@ function amPaintDetail() {
     if (card) card.classList.remove(`is-${st}`);
   }
   if (!a) {
+    amSetActivity(false, { focus: false });
     if (pane) delete pane.dataset.state;
     return;
   }
+  if (agentMap.activity && agentMap.activityId !== a.id) amSetActivity(false);
   const st = amStateOf(a);
   if (pane) {
     pane.dataset.state = st;
@@ -19888,6 +20585,7 @@ function amPaintDetail() {
     open.title = a.attachable ? 'Attach to the live agent' : 'Resume this session in a chat tab';
   }
   open.onclick = () => { if (openable) { closeAgentMap(); openBgAgent(a); } };
+  amPaintRunHead(a, st);
 
   // A live agent is stopped; one that has already ended is removed. Neither is
   // possible for an agent whose life belongs to a chat's turn.
@@ -19987,6 +20685,31 @@ function amLight(id) {
   return lit;
 }
 
+function amSetActivity(active, { focus = true } = {}) {
+  const card = $('#agent-map .am-card');
+  if (agentMap.activity === active) return;
+  const a = agentMap.rows.find((row) => row.id === agentMap.selected);
+  if (active && !a) return;
+  agentMap.activity = active;
+  agentMap.activityId = active ? a.id : null;
+  card.classList.toggle('is-activity', active);
+  $('#am-activity-back').hidden = !active;
+  $('#am-run').hidden = !active;
+  $('#am-run-crumb').hidden = !active;
+  // The facts and the actions are the same controls in both places.
+  $(active ? '#am-run-facts-slot' : '#agent-map .am-d-scroll').append($('#agent-map .am-d-facts-wrap'));
+  $(active ? '#am-run-actions-slot' : '#am-detail').append($('#agent-map .am-d-actions'));
+  if (a && !$('#agent-map').hidden) amFetchFeed(a);
+  if (focus) {
+    const target = active ? $('#am-run-name') : (
+      $('#am-activity-open').getClientRects().length ? $('#am-activity-open') : (agentMap.mode === 'list' ? $('#am-list') : $('#am-cv-nodes')));
+    target.focus({ preventScroll: true });
+  }
+}
+
+$('#am-activity-open').addEventListener('click', () => amSetActivity(true));
+$('#am-activity-back').addEventListener('click', () => amSetActivity(false));
+
 function amSelect(id, { scroll = false, byUser = false } = {}) {
   if (String(id || '').startsWith('fold:')) { id = amUnfold(id); if (!id) return; }
   if (agentMap.selected === id) return;
@@ -20036,7 +20759,7 @@ async function amRefresh() {
   if (agentMap.inflight) return;
   agentMap.inflight = true;
   let res = null;
-  try { res = await window.husk.bgAgents.list({ all: true, allProjects: true }); } catch (_) { res = null; }
+  try { res = await window.husk.bgAgents.list({ all: true, allProjects: true, fromChat: agentMap.fromChat }); } catch (_) { res = null; }
   agentMap.inflight = false;
   if ($('#agent-map').hidden) return;
   agentMap.loading = false;
@@ -20065,6 +20788,9 @@ async function amRefresh() {
   }
   amPaint();
   if (!$('#am-canvas-pane')?.hidden) amPaintPulses();
+  const wanted = agentMap.want && agentMap.rows.find((a) => a.agentId === agentMap.want);
+  agentMap.want = '';
+  if (wanted) { amSelect(wanted.id, { byUser: true }); amSetActivity(true); }
   amAutoSelect();
   amPaintDetail();
   // The pill is a window onto the same fleet; painting it from this answer
@@ -20074,10 +20800,13 @@ async function amRefresh() {
   if (sel) amFetchFeed(sel);
 }
 
-function openAgentMap() {
+// want is an agent a chat started, by its own id, to open on everything it did.
+function openAgentMap(want) {
   const el = $('#agent-map');
   if (!el) return;
   el.hidden = false;
+  agentMap.want = want || '';
+  agentMap.fromChat = !!want;
   markTopbarAgentsSeen();
   agentMap.loading = true;
   agentMap.sig = '';
@@ -20110,6 +20839,8 @@ function closeAgentMap() {
   const el = $('#agent-map');
   if (!el) return;
   el.hidden = true;
+  amSetActivity(false, { focus: false });
+  agentMap.feed = { sessionId: '', entries: [], model: '', busy: false };
   if (agentMap.timer) { clearInterval(agentMap.timer); agentMap.timer = null; }
   if (agentMap.ticker) { clearInterval(agentMap.ticker); agentMap.ticker = null; }
   // The terminal gets the caret back only where it is the thing behind the
@@ -20154,15 +20885,40 @@ $('#am-views') && $('#am-views').addEventListener('click', (e) => {
   if (b) amSetView(b.dataset.amView);
 });
 
+// The details panel folds away to give the graph the width. The choice holds
+// across openings, and picking an agent brings the panel back.
+const AM_PANEL_KEY = 'husk.agentPanel';
+function amSetPanel(on, { save = true } = {}) {
+  const btn = $('#am-panel-btn');
+  $('#agent-map .am-body').classList.toggle('is-solo', !on);
+  btn.setAttribute('aria-pressed', String(on));
+  btn.title = on ? 'Hide the details panel' : 'Show the details panel';
+  btn.setAttribute('aria-label', btn.title);
+  if (!save) return;
+  try { localStorage.setItem(AM_PANEL_KEY, on ? 'shown' : 'hidden'); } catch (_) {}
+  amPaint(true);
+  amFit(true);
+}
+function amShowDetail() {
+  if ($('#agent-map .am-body').classList.contains('is-solo')) amSetPanel(true);
+  // A window too narrow for the panel shows the agent on its own page.
+  if (!$('#am-detail-pane').getClientRects().length) amSetActivity(true);
+}
+try { amSetPanel(localStorage.getItem(AM_PANEL_KEY) !== 'hidden', { save: false }); } catch (_) {}
+$('#am-panel-btn').addEventListener('click', (e) => amSetPanel(e.currentTarget.getAttribute('aria-pressed') !== 'true'));
+
 // Canvas pointer model: a press on a node selects it, a press on the ground
 // pans. The pan only begins after a few pixels of travel, so a click that
 // wobbles still counts as a click.
 $('#am-canvas-pane') && $('#am-canvas-pane').addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || e.target.closest('.am-cv-hud')) return;
+  if (e.button !== 0 || e.target.closest('.am-cv-hud, .am-node-act')) return;
   const node = e.target.closest('.am-node');
   if (node) {
     const id = node.dataset.amId;
-    if (!node.classList.contains('is-holder') || node.classList.contains('is-fold')) amSelect(id, { byUser: true });
+    if (!node.classList.contains('is-holder') || node.classList.contains('is-fold')) {
+      amSelect(id, { byUser: true });
+      if (!node.classList.contains('is-holder')) amShowDetail();
+    }
     else if (node.classList.contains('is-message')) {
       // A message opens or folds its finished agents.
       if (agentMap.expanded.has(id)) agentMap.expanded.delete(id); else agentMap.expanded.add(id);
@@ -20210,7 +20966,7 @@ $('#am-canvas-pane') && $('#am-canvas-pane').addEventListener('dblclick', (e) =>
   const node = e.target.closest('.am-node');
   if (!node || node.classList.contains('is-holder')) { amFit(true); return; }
   const a = agentMap.rows.find((x) => x.id === node.dataset.amId);
-  if (a && (a.attachable || a.hasTranscript)) { closeAgentMap(); openBgAgent(a); }
+  if (a) amSetActivity(true);
 });
 
 // The wheel zooms toward the pointer, which is what a graph is expected to do.
@@ -20267,13 +21023,16 @@ $('#am-cv-expand') && $('#am-cv-expand').addEventListener('click', () => {
 
 $('#am-list') && $('#am-list').addEventListener('click', (e) => {
   const li = e.target.closest('.am-row');
-  if (li) amSelect(li.dataset.amId, { byUser: true });
+  if (li) {
+    amSelect(li.dataset.amId, { byUser: true });
+    amShowDetail();
+  }
 });
 $('#am-list') && $('#am-list').addEventListener('dblclick', (e) => {
   const li = e.target.closest('.am-row');
   if (!li) return;
   const a = agentMap.rows.find((x) => x.id === li.dataset.amId);
-  if (a && (a.attachable || a.hasTranscript)) { closeAgentMap(); openBgAgent(a); }
+  if (a) amSetActivity(true);
 });
 
 // One key model for the whole card, in the capture phase so the terminal
@@ -20291,6 +21050,8 @@ document.addEventListener('keydown', (e) => {
   // The terminal's own hidden textarea is the one field it does not yield to,
   // because keeping keys away from the agent underneath is the point.
   const t = e.target;
+  if (agentMap.activity) return;
+  if ((e.key === 'Enter' || e.key === ' ') && t.closest?.('#am-activity-open')) return;
   const tag = t && t.tagName;
   // The chat composer is the agent's input in Chat view, same standing as the
   // xterm helper: the center takes the keys rather than the agent.
@@ -20332,6 +21093,47 @@ document.addEventListener('keydown', (e) => {
 }, true);
 
 $('#btn-palette').addEventListener('click', openPalette);
+// Find in the transcript on screen. A terminal keeps plain Ctrl+F for its CLI.
+document.addEventListener('keydown', (e) => {
+  if (currentPage !== 'chat' || e.altKey || String(e.key || '').toLowerCase() !== 'f') return;
+  if (isMac ? !e.metaKey : !e.ctrlKey) return;
+  if (document.querySelector('.modal:not([hidden]), .palette:not([hidden]), #agent-map:not([hidden])')) return;
+  const inPane = e.target?.closest?.('[data-session-id]');
+  const tab = TABS.get(inPane ? inPane.dataset.sessionId : activeTabId) || TABS.get(activeTabId);
+  if (!tab || (tab.mode !== 'chat' && !isMac && !e.shiftKey)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openFind(tab);
+}, true);
+function openFind(tab) { if (tab.mode === 'chat' && tab.chat) tab.chat.openFind(); else terminalFind(tab).open(); }
+
+// Find over a terminal's scrollback, showing each match as the selection.
+function terminalFind(tab) {
+  if (tab.find) return tab.find;
+  let hits = [];
+  tab.find = window.HuskFind.create({
+    host: tab.el,
+    label: 'Find in this terminal',
+    search(query) {
+      hits = [];
+      tab.term.clearSelection();
+      const q = query.toLowerCase();
+      const buf = tab.term.buffer.active;
+      for (let y = 0; q && y < buf.length; y++) {
+        const line = buf.getLine(y)?.translateToString(true).toLowerCase() || '';
+        for (let x = line.indexOf(q); x !== -1; x = line.indexOf(q, x + q.length)) hits.push([x, y, q.length]);
+      }
+      return hits.length;
+    },
+    go(index) {
+      const [x, y, len] = hits[index];
+      tab.term.select(x, y, len);
+      tab.term.scrollToLine(Math.max(0, y - Math.floor(tab.term.rows / 3)));
+    },
+    onClose() { tab.term.focus(); },
+  });
+  return tab.find;
+}
 // On the chat page, a printable or edit key pressed with nothing focused hands
 // focus to the active terminal first, in the capture phase so the keystroke
 // still lands there.
@@ -20425,19 +21227,19 @@ function escapeHtml(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&'
 // first and formatting is layered onto the escaped string, so every tag in the
 // result is one this function wrote.
 function renderMarkdown(src) {
-  let s = escapeHtml(String(src ?? ''));
+  let s = escapeHtml(String(src ?? '').replace(/\u0000/g, ''));
   const codeBlocks = [];
   // Fenced code blocks: stash, restore last so inner content is untouched.
   s = s.replace(/```(\w*)\n?([\s\S]*?)```/g, (_m, _lang, code) => {
     codeBlocks.push(`<pre class="md-pre"><code>${code.replace(/\n$/, '')}</code></pre>`);
-    return `__HUSK_MD_CODE_BLOCK_${codeBlocks.length - 1}__`;
+    return `\u0000${codeBlocks.length - 1}\u0000`;
   });
   const lines = s.split('\n');
   const out = [];
   let listType = null;
   const closeList = () => { if (listType) { out.push(`</${listType}>`); listType = null; } };
   for (const line of lines) {
-    if (/^__HUSK_MD_CODE_BLOCK_\d+__$/.test(line.trim())) { closeList(); out.push(line.trim()); continue; }
+    if (/^\u0000\d+\u0000$/.test(line.trim())) { closeList(); out.push(line.trim()); continue; }
     let m;
     if ((m = line.match(/^### (.+)/))) { closeList(); out.push(`<h3 class="md-h3">${inlineMd(m[1])}</h3>`); continue; }
     if ((m = line.match(/^## (.+)/)))  { closeList(); out.push(`<h2 class="md-h2">${inlineMd(m[1])}</h2>`); continue; }
@@ -20456,15 +21258,17 @@ function renderMarkdown(src) {
   }
   closeList();
   let html = out.join('\n');
-  html = html.replace(/__HUSK_MD_CODE_BLOCK_(\d+)__/g, (_m, i) => codeBlocks[Number(i)] || '');
+  html = html.replace(/\u0000(\d+)\u0000/g, (_m, i) => codeBlocks[Number(i)] || '');
   return html;
 }
 function inlineMd(s) {
-  return s
-    .replace(/`([^`]+)`/g, '<code class="md-code">$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  // Emphasis is read outside code spans only, and a path glob is not emphasis.
+  return s.split(/(`[^`]+`)/g).map((part, i) => (i % 2
+    ? `<code class="md-code">${part.slice(1, -1)}</code>`
+    : part
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*\w/])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w/.*])/g, '$1<em>$2</em>')
+      .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>'))).join('');
 }
 
 function escapeAttr(s) { return escapeHtml(s); }
@@ -22732,13 +23536,6 @@ function updateAutopilotElapsed() {
   if (autopilotState.budget) updateAutopilotBudget(autopilotState.budget);
   updateRunCardsLive();
 }
-function classifyActivityLine(line) {
-  const t = line.toLowerCase();
-  if (/^[•·→>*]/.test(line) || /^(running|using|calling) tool/.test(t)) return 'ap-row-tool';
-  if (/(edit|writ|patch|appl|chang)/i.test(t)) return 'ap-row-edit';
-  if (/(done|success|complet|ok|wrote)/i.test(t)) return 'ap-row-result';
-  return '';
-}
 // Spinner dedupe: an agent cycles glyphs ("* Foo...", "+ Foo...") to show
 // liveness, so lines that match after their leading non-word chars are
 // stripped become one row that flashes per tick.
@@ -23467,44 +24264,6 @@ function resetAutopilotPanel() {
   const tv2 = $('#aut-page-val-tokens'); if (tv2) tv2.textContent = '0';
   const dv = $('#aut-page-val-dollars'); if (dv) dv.textContent = '$0.00';
 }
-function openAutopilotEndModal(sum) {
-  if (!sum || !sum.ok) { toast('Could not load run summary', 'error'); return; }
-  const meta = $('#aut-end-meta');
-  const diff = $('#aut-end-diff');
-  const title = $('#aut-end-title');
-  const status = (sum.summary && sum.summary.status) || 'ended';
-  const haltReason = (sum.summary && sum.summary.haltReason) || 'natural';
-  const durationMin = sum.summary && sum.summary.durationMs ? Math.round(sum.summary.durationMs / 60000 * 10) / 10 : 0;
-  title.textContent = `Autopilot run ${status}`;
-  // eslint-disable-next-line no-unsanitized/property -- escapeHtml on every dynamic value
-  meta.innerHTML = `
-    <div><strong>Status:</strong> ${escapeHtml(status)} (${escapeHtml(haltReason)})</div>
-    <div><strong>Duration:</strong> ${durationMin} min</div>
-    <div><strong>Events recorded:</strong> ${Number(sum.eventCount) || 0}</div>
-    <div><strong>Audit chain:</strong> ${sum.chain && sum.chain.valid ? 'valid (tamper-evident)' : 'BROKEN at row ' + (sum.chain && sum.chain.brokenAtIndex)}</div>
-  `;
-  const changes = sum.diff || [];
-  if (!changes.length) {
-    // eslint-disable-next-line no-unsanitized/property -- static html
-    diff.innerHTML = '<div class="ai-empty">No file changes detected.</div>';
-  } else {
-    // eslint-disable-next-line no-unsanitized/property -- every dynamic value escaped
-    diff.innerHTML = changes.map((c) => `
-      <div class="ai-row" style="cursor:default;">
-        <div class="ai-row-body">
-          <div class="ai-row-name">${escapeHtml(c.path)}</div>
-        </div>
-        <span class="ai-row-pill">${escapeHtml(c.status)}</span>
-      </div>
-    `).join('');
-  }
-  // Revert restores the pre-run snapshot; hide it for runs that had none
-  // (snapshot toggle off). Older runs without the field keep the button.
-  const revertBtn = $('#aut-end-revert');
-  if (revertBtn) revertBtn.hidden = sum.hasSnapshot === false;
-  $('#autopilot-end-modal').hidden = false;
-}
-function closeAutopilotEndModal() { $('#autopilot-end-modal').hidden = true; }
 // Report a revert honestly: a non-empty warnings list means some files
 // were NOT restored (decrypt failure, blob mismatch, fs error).
 function reportRevertResult(r) {
@@ -23515,20 +24274,6 @@ function reportRevertResult(r) {
   } else {
     toast(`Reverted ${restored} file${restored === 1 ? '' : 's'}`, 'success');
   }
-}
-async function revertAutopilot() {
-  if (!autopilotLastSession) { toast('No run to revert', 'error'); return; }
-  const ok = await openConfirmDialog({
-    title: 'Revert every change from this autopilot run?',
-    bodyHtml: 'Husk will restore the workspace to the pre-run snapshot. Files the agent created will be removed. This cannot be undone from the UI.',
-    confirmLabel: 'Revert all',
-    cancelLabel: 'Keep changes',
-  });
-  if (!ok) return;
-  const r = await window.husk.autopilot.revert(autopilotLastSession);
-  if (!r || !r.ok) { toast((r && r.error) || 'Revert failed', 'error'); return; }
-  reportRevertResult(r);
-  closeAutopilotEndModal();
 }
 $('#btn-autopilot') && $('#btn-autopilot').addEventListener('click', () => {
   // While a run is active this button opens the run view. Stopping is the
@@ -23561,11 +24306,7 @@ $('#aut-goto-projects') && $('#aut-goto-projects').addEventListener('click', () 
   closeAutopilotStart();
   try { setPage('projects'); } catch (_) {}
 });
-$('#aut-end-close') && $('#aut-end-close').addEventListener('click', closeAutopilotEndModal);
-$('#aut-end-close-foot') && $('#aut-end-close-foot').addEventListener('click', closeAutopilotEndModal);
-$('#aut-end-revert') && $('#aut-end-revert').addEventListener('click', revertAutopilot);
 $('#autopilot-start-modal') && $('#autopilot-start-modal').addEventListener('click', (e) => { if (e.target === $('#autopilot-start-modal')) closeAutopilotStart(); });
-$('#autopilot-end-modal') && $('#autopilot-end-modal').addEventListener('click', (e) => { if (e.target === $('#autopilot-end-modal')) closeAutopilotEndModal(); });
 
 try {
   if (window.husk && window.husk.autopilot) {
@@ -23967,7 +24708,7 @@ const wfxCloser = (modalId, namespace, fn) => () => {
   if (m) m.hidden = true;
 };
 const MODAL_CLOSERS = {
-  'agent-map': closeAgentMap,
+  'agent-map': () => agentMap.activity ? amSetActivity(false) : closeAgentMap(),
   'agent-modal': closeAgentModal,
   'agents-import-modal': closeAgentsImportModal,
   'repo-agents-modal': closeRepoAgentsModal,

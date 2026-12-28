@@ -3,10 +3,10 @@
 // The publish gate: the state where a workflow cannot be published yet, and
 // the control that clears it.
 //
-// The bug this file pins is the one a user actually hit. Every step the canvas
+// Every step the canvas
 // mints is born with an agent command, and the artifact builder refuses a step
 // without one, so the two have to agree or the default-shaped workflow runs
-// perfectly and can never be published. These tests drive the sheet against
+// and cannot be published. These tests drive the sheet against
 // graphs of both shapes and assert on what the sheet says and what it writes.
 //
 // The sheet is a classic script that reads document as an ambient global, so

@@ -342,6 +342,11 @@
               <button class="am-chip" data-am-filter="all" role="tab" aria-selected="false">All <span class="am-chip-n" id="am-n-all"></span></button>
             </div>
           </div>
+          <button class="am-run-back" id="am-activity-back" type="button" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+            <span>All agents</span>
+          </button>
+          <span class="am-run-crumb" id="am-run-crumb" hidden></span>
           <div class="am-tools">
             <div class="am-views" id="am-views" role="tablist" aria-label="View">
               <button class="am-view is-active" data-am-view="canvas" role="tab" aria-selected="true" title="Spawn graph">
@@ -353,6 +358,9 @@
                 List
               </button>
             </div>
+            <button class="am-panel-btn" id="am-panel-btn" type="button" aria-pressed="true" aria-controls="am-detail-pane" title="Hide the details panel" aria-label="Hide the details panel">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+            </button>
             <label class="am-search" for="am-search-input">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
               <input type="text" id="am-search-input" placeholder="Search" autocomplete="off" spellcheck="false" />
@@ -412,11 +420,17 @@
                   <span class="am-state" id="am-d-state"></span>
                   <span class="am-d-elapsed" id="am-d-elapsed"></span>
                 </div>
-                <h3 class="am-d-name" id="am-d-name" dir="auto"></h3>
+                <h3 class="am-d-name" id="am-d-name" dir="auto" tabindex="-1"></h3>
                 <p class="am-d-intent" id="am-d-intent"></p>
                 <p class="am-d-wait" id="am-d-wait" hidden></p>
                 <div class="am-d-feed-wrap">
-                  <div class="am-d-feed-label">Activity</div>
+                  <div class="am-d-feed-head">
+                    <div class="am-d-feed-label">Activity</div>
+                    <button class="am-run-open" id="am-activity-open" type="button">
+                      <span>View activity</span>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                    </button>
+                  </div>
                   <ol class="am-d-feed" id="am-d-feed"></ol>
                 </div>
                 <div class="am-d-facts-wrap">
@@ -430,6 +444,55 @@
               </div>
             </div>
           </aside>
+          <!-- One agent's run: who it is and what it wants, the shape of the
+               run, then every step it took. -->
+          <section class="am-run" id="am-run" aria-label="Agent activity" hidden>
+            <div class="am-run-main" id="am-run-main" tabindex="-1">
+              <div class="am-run-col">
+                <header class="am-run-hero">
+                  <div class="am-run-meta">
+                    <span class="am-state" id="am-run-state"></span>
+                    <span class="am-run-clock" id="am-run-clock"></span>
+                  </div>
+                  <h3 class="am-run-name" id="am-run-name" dir="auto" tabindex="-1"></h3>
+                  <p class="am-run-intent" id="am-run-intent" dir="auto"></p>
+                  <p class="am-run-now" id="am-run-now" hidden><span class="am-run-now-dot" aria-hidden="true"></span><span id="am-run-now-text"></span></p>
+                  <div class="am-run-wait" id="am-run-wait" hidden>
+                    <div class="am-run-wait-text">
+                      <span class="am-run-wait-k">Waiting on you</span>
+                      <span class="am-run-wait-v" id="am-run-wait-v" dir="auto"></span>
+                    </div>
+                    <button class="am-run-wait-act" id="am-run-respond" type="button">Respond</button>
+                  </div>
+                </header>
+                <div class="am-run-strip" id="am-run-strip" hidden>
+                  <div class="am-run-track" id="am-run-track" role="group" aria-label="Steps over time"></div>
+                  <div class="am-run-axis"><span id="am-run-t0"></span><span id="am-run-t1"></span></div>
+                </div>
+                <p class="am-run-note" id="am-run-note" hidden>Earlier steps are outside this view.</p>
+                <ol class="am-run-log" id="am-run-log"></ol>
+              </div>
+              <button class="am-run-latest" id="am-run-latest" type="button" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+                <span>Latest</span>
+              </button>
+            </div>
+            <aside class="am-run-rail" aria-label="Run summary">
+              <div class="am-run-rail-scroll">
+                <dl class="am-run-stats" id="am-run-stats"></dl>
+                <div class="am-run-sec" id="am-run-tools-sec" hidden>
+                  <div class="am-run-sec-label">Tools</div>
+                  <ul class="am-run-tools" id="am-run-tools"></ul>
+                </div>
+                <div class="am-run-sec" id="am-run-files-sec" hidden>
+                  <div class="am-run-sec-label">Files</div>
+                  <ul class="am-run-files" id="am-run-files"></ul>
+                </div>
+                <div id="am-run-facts-slot"></div>
+              </div>
+              <div id="am-run-actions-slot"></div>
+            </aside>
+          </section>
         </div>
         <footer class="am-foot">
           <span class="am-foot-note" id="am-foot"></span>
@@ -689,6 +752,10 @@
             </button>
             <div id="tab-strip" class="tab-strip"></div>
             <div class="page-head-right">
+              <button class="ghost-btn" id="btn-preview" aria-pressed="false" title="Open the browser beside this chat">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5"/></svg>
+                <span class="btn-label">Browser</span>
+              </button>
               <button class="ghost-btn" id="btn-canvas" aria-pressed="false" title="Show what changed, the pull request and its checks beside the chat">
                 <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v9M7.5 8.5h9M7.5 19h9"/></svg>
                 <span class="btn-label">Changes</span>
@@ -740,7 +807,7 @@
             <div class="terminal-wrap">
               <div id="terminal"></div>
             </div>
-            <aside id="chat-canvas" class="cc" aria-label="Changes, pull request and checks" hidden></aside>
+            <aside id="chat-canvas" class="cc" aria-label="Changes, browser, pull request and checks" hidden></aside>
             <div id="cc-resize" class="cc-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the changes panel" title="Drag to resize, double-click to reset"></div>
           </div>
           </div>
@@ -2838,12 +2905,14 @@
 <button aria-controls="prefs-panel-voice" aria-current="false" class="prefs-nav-item" data-prefs-section="voice" id="prefs-nav-voice"><span class="pni-icon"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" x2="12" y1="19" y2="23"></line><line x1="8" x2="16" y1="23" y2="23"></line></svg></span><span class="prefs-nav-copy"><strong>Voice &amp; recaps</strong><small>Speech &amp; response summaries</small></span></button>
 <button aria-controls="prefs-panel-usage" aria-current="false" class="prefs-nav-item" data-prefs-section="usage" id="prefs-nav-usage"><span class="pni-icon"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"></path><path d="M10 20a2.2 2.2 0 0 0 4 0"></path></svg></span><span class="prefs-nav-copy"><strong>Usage &amp; limits</strong><small>Alerts &amp; daily budgets</small></span></button>
 <button aria-controls="prefs-panel-connections" aria-current="false" class="prefs-nav-item" data-prefs-section="connections" id="prefs-nav-connections"><span class="pni-icon"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24"><rect height="12" rx="3" width="15" x="4.5" y="7"></rect><path d="M12 4v3"></path><circle cx="12" cy="3.2" fill="currentColor" r="0.9" stroke="none"></circle><circle cx="9.5" cy="12.5" fill="currentColor" r="1.1" stroke="none"></circle><circle cx="14.5" cy="12.5" fill="currentColor" r="1.1" stroke="none"></circle><path d="M9.5 16h5"></path></svg></span><span class="prefs-nav-copy"><strong>Connections</strong><small>Optional APIs &amp; proxies</small></span></button>
+<button aria-controls="prefs-panel-browser" aria-current="false" class="prefs-nav-item" data-prefs-section="browser" id="prefs-nav-browser"><span class="pni-icon"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5"></path></svg></span><span class="prefs-nav-copy"><strong>Browser</strong><small>When agents may open it</small></span></button>
 <button aria-controls="prefs-panel-about" aria-current="false" class="prefs-nav-item" data-prefs-section="about" id="prefs-nav-about"><span class="pni-icon"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5"></path><path d="M12 7.8h.01"></path></svg></span><span class="prefs-nav-copy"><strong>About &amp; help</strong><small>Updates, setup &amp; help</small></span></button></div>
 <div class="prefs-nav-foot"><span class="prefs-save-hint">Changes save as you go.<br/>Appearance previews and API details have a Save button.</span>
 <span class="prefs-feedback" id="prefs-feedback" role="status" aria-live="polite"></span><span class="prefs-version" id="prefs-version">Husk</span>
 </div>
 </nav>
 <div class="prefs-content" id="prefs-content"><div aria-labelledby="prefs-nav-workspace" class="pref-section active" data-prefs-section="workspace" id="prefs-panel-workspace"><header class="pref-section-head"><span class="pref-eyebrow">Workspace</span><h2>Make room for your work</h2><p>Startup, conversations, panels and local files.</p></header>
+<section class="pref-card"><div class="pref-card-title">CLIs</div><p class="pref-card-intro">Turn a CLI off to keep its chats and sessions out of Husk. Nothing is deleted.</p><div id="pref-cli-visibility"></div></section>
 <section class="pref-card"><div class="pref-card-title">Pick up where you left off</div><p class="pref-card-intro">Choose how Husk opens and how your conversations are kept on this device.</p><label class="pref-row"><span class="pref-row-text"><span class="pref-label">Reopen the most recent conversation</span><span class="pref-desc">Continue your last chat when Husk starts.</span></span><input id="pref-resume-last" type="checkbox"/></label><label class="pref-row">
 <span class="pref-row-text"><span class="pref-label">Default chat CLI</span><span class="pref-desc">Used when Husk starts a fresh chat without a CLI choice. You can choose another CLI from New chat.</span></span>
 <select id="pref-default-cli" aria-label="Default chat CLI"></select>
@@ -3128,6 +3197,31 @@
 </section>
 <section class="pref-card"><div class="pref-card-title">Background job models</div><div class="pref-row"><span class="pref-row-text"><span class="pref-label">Models for simple and complex tasks</span><span class="pref-desc">Background jobs have their own CLI and model assignments. These do not change the agent in your chat.</span></span><button id="pref-job-models" class="ghost-btn" type="button">Configure models</button></div></section>
 </div>
+<div aria-labelledby="prefs-nav-browser" class="pref-section" data-prefs-section="browser" id="prefs-panel-browser"><header class="pref-section-head"><span class="pref-eyebrow">Browser</span><h2>The browser beside your chats</h2><p>Decide when agents may open it, and set up where websites run.</p></header>
+<section class="pref-card">
+<div class="pref-card-title section-label">Agents</div>
+<div class="pref-row">
+<span class="pref-row-text"><span class="pref-label" id="pref-browser-open-label">When an agent wants to open a page</span><span class="pref-desc" id="pref-browser-open-desc"></span></span>
+<span aria-describedby="pref-browser-open-desc" aria-labelledby="pref-browser-open-label" class="pref-seg" id="pref-browser-open" role="radiogroup">
+<label><input name="pref-browser-open" type="radio" value="auto"/><span>Open it</span></label>
+<label><input name="pref-browser-open" type="radio" value="ask"/><span>Ask me first</span></label>
+<label><input name="pref-browser-open" type="radio" value="never"/><span>Never</span></label>
+</span>
+</div>
+</section>
+<section class="pref-card">
+<div class="pref-card-title section-label">Websites</div>
+<div class="pref-row">
+<span class="pref-row-text"><span class="pref-label">Isolated browser</span><span class="pref-desc" id="pref-browser-box-desc"></span></span>
+<button class="btn-primary" hidden="" id="pref-browser-get" type="button">Download</button>
+<span class="pref-field-group is-end" hidden="" id="pref-browser-have"><span class="pref-ok">Ready</span><button class="ghost-btn" id="pref-browser-remove" type="button">Remove</button></span>
+</div>
+<p class="pref-inline-error" hidden="" id="pref-browser-error" role="alert"></p>
+<div class="pref-row">
+<span class="pref-row-text"><span class="pref-label">What this does not cover</span><span class="pref-desc">What an agent reads on a website can still influence what it does on this computer. After a chat has read one, commands in it ask again.</span></span>
+</div>
+</section>
+</div>
 <div aria-labelledby="prefs-nav-about" class="pref-section" data-prefs-section="about" id="prefs-panel-about"><header class="pref-section-head"><span class="pref-eyebrow">About &amp; help</span><h2>Your Husk installation</h2><p>Version information, updates and guided tours.</p></header>
 <section class="pref-card">
 <div class="pref-card-title section-label">About</div>
@@ -3373,25 +3467,6 @@
         <div class="modal-foot" id="aut-start-foot">
           <button class="ghost-btn" id="aut-start-cancel">Cancel</button>
           <button class="btn-primary" id="aut-start-go">Start run</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Autopilot: end-of-run review dialog -->
-    <div id="autopilot-end-modal" class="modal" hidden>
-      <div class="modal-card modal-card-md">
-        <div class="modal-head">
-          <h2 class="modal-title" id="aut-end-title">Autopilot run finished</h2>
-          <button class="modal-close" id="aut-end-close" aria-label="Close">&times;</button>
-        </div>
-        <div class="modal-body">
-          <div id="aut-end-meta" class="ra-status ra-status-info"></div>
-          <div class="modal-label" style="margin-top:10px;">Changes</div>
-          <div id="aut-end-diff" class="ai-list"></div>
-        </div>
-        <div class="modal-foot">
-          <button class="ghost-btn" id="aut-end-close-foot">Close</button>
-          <button class="btn-primary ghost-btn-danger" id="aut-end-revert">Revert all changes</button>
         </div>
       </div>
     </div>
@@ -4212,11 +4287,18 @@ Write the smallest patch that makes that one assertion pass. Touch no other file
     <script src="../lib/chat-events.js"></script>
     <script src="../lib/usage-monitor.js"></script>
     <script src="../lib/turn-changes.js"></script>
+    <script src="../lib/preview-url.js"></script>
+    <script src="../lib/page-marks.js"></script>
+    <script src="browser-icons.js"></script>
+    <script src="page-marker.js"></script>
+    <script src="preview.js"></script>
     <script src="chat-canvas.js"></script>
     <script src="chat-md.js"></script>
     <script src="../lib/new-chat-menu.js"></script>
     <script src="../lib/terminal-ready.js"></script>
     <script src="model-picker.js"></script>
+    <script src="find-bar.js"></script>
+    <script src="chat-jobs.js"></script>
     <script src="chat-ui.js"></script>
     <script src="../lib/agent-branches.js"></script>
     <script src="../lib/help-content.js"></script>

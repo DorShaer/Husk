@@ -670,6 +670,28 @@ test('Enter while a reply streams queues the message and sends it when the turn 
   await app.close();
 });
 
+test('Enter on an empty composer sends the queued message now, interrupting the reply', async () => {
+  const { homeDir, bin } = makeHome();
+  const { app, win } = await launch(homeDir, bin);
+  await chatReady(win);
+  const pane = win.locator('.chat-pane.show');
+  const input = pane.locator('.chat-input');
+  await input.fill('slow: first one');
+  await input.press('Enter');
+  await expect(pane.locator('.chat-item-user')).toHaveCount(1);
+  await input.fill('second one');
+  await input.press('Enter');
+  await expect(pane.locator('.chat-item-user.is-queued')).toHaveCount(1);
+  // With something queued the composer invites a second Enter to send it now.
+  await expect(input).toHaveAttribute('placeholder', /in queue. Press Enter again/);
+  await expect(input).toHaveValue('');
+  await input.press('Enter');
+  // It leaves the queue and goes out as its own turn, the reply interrupted.
+  await expect(pane.locator('.chat-item-user.is-queued')).toHaveCount(0, { timeout: 15_000 });
+  await expect(pane.locator('.chat-item-user:not(.is-queued) .chat-bubble').last()).toHaveText('second one', { timeout: 15_000 });
+  await app.close();
+});
+
 test('a queued message can be removed before it goes out', async () => {
   const { homeDir, bin } = makeHome();
   const { app, win } = await launch(homeDir, bin);
@@ -816,7 +838,7 @@ test('the model chip opens a picker from the agent list, picking one switches it
   // /model <id> is the keyboard route.
   await pane.locator('.chat-input').fill('/model fake-1');
   await pane.locator('.chat-input').press('Enter');
-  await expect(pane.locator('.chat-model-btn')).toHaveText('fake-1');
+  await expect(pane.locator('.chat-model-btn')).toHaveText('Fake 1');
   await expect(pane.locator('.chat-item-user:not(.is-queued)')).toHaveCount(1);
   // An id outside the list goes through the custom row.
   await pane.locator('.chat-model-btn').click();

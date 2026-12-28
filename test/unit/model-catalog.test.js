@@ -169,8 +169,8 @@ test('claude long-context row keeps its own id and reads like the other rows', (
     1. Default (recommended) - Opus 5
     2. (selected) Opus - Opus 5 · Best for everyday use
     3. Opus (1M context) - Opus 5 with 1M context · Best for everyday use
-    4. Fable — Fable 5 · Most capable
-    5. Haiku — Haiku 4.5 · Fastest
+    4. Fable \u2014 Fable 5 · Most capable
+    5. Haiku \u2014 Haiku 4.5 · Fastest
   `;
   assert.deepEqual(parseModelCatalog(out, 'claude'), [
     { value: 'opus', label: 'Opus 5 · Best for everyday use' },
@@ -257,4 +257,13 @@ test('isModelValueUsable rejects CLI status/auth output', () => {
 test('catalog normalization retains provider descriptions without adding empty metadata', () => {
   const { uniqueModels } = require('../../src/lib/model-catalog');
   assert.deepEqual(uniqueModels([{ value: 'gpt-fixture', label: 'GPT Fixture', description: 'A model description.' }, { value: 'gpt-fixture', label: 'Duplicate' }, { value: 'plain-model', label: 'Plain' }]), [{ value: 'gpt-fixture', label: 'GPT Fixture', description: 'A model description.' }, { value: 'plain-model', label: 'Plain' }]);
+});
+
+test('models a CLI has answered with join its list once, by name', () => {
+  const { usedModelRows } = require('../../src/lib/model-catalog');
+  const listed = [{ id: 'default', resolved: 'claude-opus-5-5', efforts: ['low', 'high'] }, { id: 'claude-sonnet-5' }];
+  const rows = usedModelRows(['claude-opus-5-6', 'claude-opus-5-5', 'claude-sonnet-5', 'claude-haiku-4-5-20251001'], listed);
+  assert.deepEqual(rows.map((r) => [r.id, r.name]), [['claude-opus-5-6', 'Opus 5.6'], ['claude-haiku-4-5-20251001', 'Claude Haiku 4 5 20251001']]);
+  assert.deepEqual(rows[0].efforts, ['low', 'high']);
+  assert.deepEqual(usedModelRows(undefined, listed), []);
 });

@@ -20,11 +20,11 @@ const PROVIDER_LABELS = Object.freeze({
 
 const FALLBACK_MODEL_CATALOGS = Object.freeze({
   claude: [
-    ['opus', 'Opus 5'],
-    ['opus[1m]', 'Opus 5 With 1M Context'],
-    ['fable', 'Fable 5'],
-    ['sonnet', 'Sonnet 5'],
-    ['haiku', 'Haiku 4.5'],
+    ['opus', 'Opus'],
+    ['opus[1m]', 'Opus With 1M Context'],
+    ['fable', 'Fable'],
+    ['sonnet', 'Sonnet'],
+    ['haiku', 'Haiku'],
   ],
   copilot: [
     ['claude-sonnet-5', 'Claude Sonnet 5'],
@@ -123,6 +123,23 @@ function titleFromId(id) {
     .join(' ')
     .replace(/\bGpt\b/g, 'GPT')
     .replace(/\bAi\b/g, 'AI');
+}
+
+// "Opus 5.6" for claude-opus-5-6; any other id keeps its own words.
+function usedModelName(id) {
+  const [vendor, family, ...version] = String(id || '').split('-');
+  const plain = vendor === 'claude' && family && version.length > 0 && version.length < 3 && version.every((v) => /^\d{1,2}$/.test(v));
+  return plain ? `${family[0].toUpperCase()}${family.slice(1)} ${version.join('.')}` : titleFromId(id);
+}
+
+// Models this CLI has answered with that its own list leaves out, as rows in
+// the shape the chat picker reads. They think as hard as the default row does.
+function usedModelRows(used, available) {
+  const rows = Array.isArray(available) ? available : [];
+  const listed = new Set(rows.flatMap((m) => [m.id, m.resolved]).filter(Boolean));
+  const efforts = rows.length ? rows[0].efforts : undefined;
+  return (Array.isArray(used) ? used : []).filter((id) => typeof id === 'string' && id && !listed.has(id))
+    .map((id) => ({ id, name: usedModelName(id), description: 'Used before with this CLI', ...(efforts ? { efforts } : {}) }));
 }
 
 // Every picker row reads "<Name> · <what it is for>". Normalize the name half
@@ -427,6 +444,7 @@ module.exports = {
   parseModelCatalog,
   stripAnsi,
   titleFromId,
+  usedModelRows,
   uniqueModels,
   allModelCandidatesFromText,
   modelIdFromDisplayLabel,

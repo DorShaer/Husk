@@ -58,12 +58,16 @@ function codexSession(threadResult, modelList) {
   const current = str(r.model || thread.model);
   const available = (Array.isArray(modelList) ? modelList : [])
     .filter((m) => m && m.id && !m.hidden)
-    .map((m) => ({ id: str(m.id), name: str(m.displayName || m.id), description: m.description ? str(m.description) : undefined }));
+    .map((m) => {
+      const efforts = (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : []).map((e) => str(e && e.reasoningEffort)).filter(Boolean);
+      return { id: str(m.id), name: str(m.displayName || m.id), description: m.description ? str(m.description) : undefined, ...(efforts.length ? { efforts } : {}) };
+    });
   const hit = available.find((m) => m.id === current);
   return {
     type: 'session',
     sessionId: str(thread.id),
     model: hit ? hit.name : (current || undefined),
+    ...(r.reasoningEffort ? { effort: str(r.reasoningEffort) } : {}),
     models: available.length ? { current, available } : undefined,
   };
 }
@@ -140,6 +144,19 @@ function toolFromItem(item, done) {
   }
 }
 
+// The account's usage windows as a limit event, or nothing when none is reported.
+function codexLimit(snapshot) {
+  const r = snapshot || {};
+  const windows = [r.primary, r.secondary].filter((w) => w && Number.isFinite(w.usedPercent)).map((w) => ({
+    window: Number(w.windowDurationMins) > 24 * 60 ? 'weekly' : 'short',
+    pct: w.usedPercent, resetsAt: Number(w.resetsAt) > 0 ? w.resetsAt * 1000 : 0, warning: false,
+  }));
+  const rejected = !!r.rateLimitReachedType;
+  if (!windows.length && !rejected) return [];
+  const full = windows.filter((w) => w.pct >= 100).sort((a, b) => b.resetsAt - a.resetsAt)[0];
+  return [{ type: 'limit', rejected, windows, ...(rejected && full ? { window: full.window, resetsAt: full.resetsAt } : {}) }];
+}
+
 // normalizeCodexNotification maps one server notification to chat events.
 function normalizeCodexNotification(method, params) {
   const p = params || {};
@@ -178,6 +195,8 @@ function normalizeCodexNotification(method, params) {
       const total = Number(u.total && u.total.totalTokens);
       return [isFinite(total) && total >= 0 ? { type: 'usage', used, size, total } : { type: 'usage', used, size }];
     }
+    case 'account/rateLimits/updated':
+      return codexLimit(p.rateLimits);
     case 'thread/name/updated':
       return p.threadName ? [{ type: 'title', title: str(p.threadName) }] : [];
     case 'turn/completed': {
@@ -190,6 +209,7 @@ function normalizeCodexNotification(method, params) {
         durationMs: typeof turn.durationMs === 'number' ? turn.durationMs : undefined,
         text: failed && turn.error && turn.error.message ? str(turn.error.message) : undefined,
         ...(failed && turn.error?.codexErrorInfo === 'contextWindowExceeded' ? { limitKind: 'context' } : {}),
+        ...(failed && turn.error?.codexErrorInfo === 'usageLimitExceeded' ? { limitKind: 'usage' } : {}),
       }];
     }
     // A failure codex retries on its own is progress, not the end of the turn;

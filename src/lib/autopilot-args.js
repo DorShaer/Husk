@@ -32,7 +32,21 @@ function withAutopilotArgs(agentCommand, args = []) {
   return out;
 }
 
+// Whether a CLI is started so that it runs its commands without asking, however
+// the flag and its value are written.
+const UNASKED = [
+  /(?:^|\s)--(?:dangerously-[\w-]+|yolo|allow-all(?:-tools)?|trust-all-tools|full-auto|yes-always|yes)(?=[\s=]|$)/,
+  /(?:^|\s)-y(?=\s|$)/,
+  /(?:^|\s)(?:--approval-mode|--ask-for-approval|-a)[\s=]*(?:yolo|never)(?=\s|$)/,
+  /approval_policy[\s=]*never/, /bypasspermissions|danger-full-access/,
+];
+function runsUnasked(command) {
+  const line = String(command || '').toLowerCase().replace(/["'\\]/g, '').replace(/=(?:true|1)(?=\s|$)/g, ' ');
+  return UNASKED.some((flag) => flag.test(line));
+}
+
 module.exports = {
+  runsUnasked,
   hasFlag,
   withAutopilotArgs,
 };

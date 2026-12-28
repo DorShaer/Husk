@@ -1,10 +1,7 @@
 'use strict';
 
 // Editing the graph itself: removing connections, removing steps, and the
-// legend that documents both. Before this, a connection could only be removed
-// by deleting one of the steps it joined, because Drawflow's right-click
-// popover is suppressed and its key handler is bound to a container that never
-// receives keys. Each case the legend claims is pinned here.
+// legend that documents both. Each case the legend claims is pinned here.
 
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');

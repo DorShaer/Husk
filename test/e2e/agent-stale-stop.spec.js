@@ -2,12 +2,11 @@
 
 // An agent the CLI still lists as live but can no longer reach: one left
 // waiting on the user weeks ago whose worker has since exited. Pressing Stop
-// on it cannot succeed, and before this it answered with the CLI's own words
-// (dash and all) and an invitation to try again forever. Now it offers the
-// way out, which is deleting the agent, and the words on screen are Husk's.
+// on it cannot succeed, so it offers the way out, which is deleting the agent,
+// in Husk's words and not the CLI's.
 //
-// The search field in the same header is covered here too: the dark family's
-// black input well was painting a block behind its placeholder.
+// The search field in the same header is covered here too: no
+// block of colour stands behind its placeholder in a dark theme.
 
 const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
@@ -95,7 +94,7 @@ test('a stop the CLI cannot confirm offers deletion instead, in words without a 
     await expect(win.locator('#confirm-title')).toContainText('cannot be stopped');
     await expect(win.locator('#confirm-body')).toContainText('Run crawler for new pages');
     const onScreen = await win.evaluate(() => document.getElementById('confirm-modal').textContent + (document.getElementById('toast-stack') || {}).textContent);
-    expect(onScreen, 'the CLI\'s dash reached the screen').not.toMatch(/[—–]/);
+    expect(onScreen, 'the CLI\'s dash reached the screen').not.toMatch(/[\u2014\u2013]/);
     expect(onScreen).not.toMatch(/background service/);
 
     // Declining leaves everything as it was.
@@ -114,7 +113,7 @@ test('a stop the CLI cannot confirm offers deletion instead, in words without a 
     await expect(win.locator('#toast-stack')).toContainText('Deleted Run crawler for new pages', { timeout: 10_000 });
     expect(lines(env.argvFile).filter((l) => l.startsWith('rm '))).toContain('rm 6798a198');
     const toasts = await win.evaluate(() => (document.getElementById('toast-stack') || {}).textContent || '');
-    expect(toasts).not.toMatch(/[—–]/);
+    expect(toasts).not.toMatch(/[\u2014\u2013]/);
   } finally {
     await app.close();
   }

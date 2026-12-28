@@ -39,7 +39,14 @@
     rerun: [['path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }], ['path', { d: 'M3 3v5h5' }]],
     terminal: [['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }], ['path', { d: 'M7 9l3 3-3 3' }], ['path', { d: 'M12 15h5' }]],
     down: [['path', { d: 'M6 9l6 6 6-6' }]],
+    open: [['path', { d: 'M14 4h6v6' }], ['path', { d: 'M20 4l-9 9' }], ['path', { d: 'M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4' }]],
     diff: [['path', { d: 'M12 4v9M7.5 8.5h9M7.5 19h9' }]],
+    mark: [['path', { d: 'M9 4.5H6.5a2 2 0 0 0-2 2V9M15 4.5h2.5a2 2 0 0 1 2 2V9M9 19.5H6.5a2 2 0 0 1-2-2V15M11.5 11.5l8.5 3-3.7 1.8-1.8 3.7z' }]],
+    alert: [['path', { d: 'M12 4.5l8.5 14.5h-17zM12 10v4M12 16.5h.01' }]],
+    globe: [['path', { d: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5' }]],
+    agent: [['circle', { cx: '12', cy: '8', r: '3.5' }], ['path', { d: 'M5 19.5c.8-3.4 3.6-5.5 7-5.5s6.2 2.1 7 5.5' }]],
+    workflow: [['rect', { x: '3', y: '9', width: '6', height: '6', rx: '1.5' }], ['rect', { x: '15', y: '4', width: '6', height: '6', rx: '1.5' }], ['rect', { x: '15', y: '14', width: '6', height: '6', rx: '1.5' }], ['path', { d: 'M9 12h2.5M15 7h-1.5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2H15' }]],
+    eye: [['path', { d: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z' }], ['circle', { cx: '12', cy: '12', r: '2.5' }]],
     pr: [['circle', { cx: '6', cy: '6', r: '2.5' }], ['circle', { cx: '6', cy: '18', r: '2.5' }], ['circle', { cx: '18', cy: '18', r: '2.5' }], ['path', { d: 'M6 8.5v7M18 15.5V10a4 4 0 0 0-4-4h-2' }]],
   };
 
@@ -243,7 +250,7 @@
       case 'plan': try { return JSON.stringify(it.entries || []); } catch (_) { return String(Date.now()); }
       case 'changes': return (Array.isArray(it.files) ? it.files.length : 0) + '|' + it.adds + '|' + it.dels;
       case 'pr': { const c = it.checks || {}; return [it.number, it.title, c.state, c.failed, c.pending, c.total].join('|'); }
-      default: return 'm';
+      default: return it.job ? 'm' + str(it.text) : 'm';
     }
   }
 
@@ -587,13 +594,17 @@
       if (!key) return;
       editingKey = key;
       editNote.hidden = false;
+      // Its pictures and marks come along, as far as this window still has them.
+      const was = (state.items || []).find((it) => it.key === key);
+      pendingImages = ((was && was.images) || []).filter((im) => im.data || im.details).map((im) => ({ ...im, dataUrl: im.data, data: im.data && im.data.slice(im.data.indexOf(',') + 1) }));
+      paintAttachments();
       setInputValue(str(text));
       try { input.focus(); } catch (_) {}
     }
     function cancelEdit(clear) {
       editingKey = null;
       editNote.hidden = true;
-      if (clear) setInputValue('');
+      if (clear) { setInputValue(''); pendingImages = []; paintAttachments(); syncComposer(); }
     }
     editCancel.addEventListener('click', () => cancelEdit(true));
     // Pasted images wait in a strip above the field until the message goes.
@@ -608,6 +619,7 @@
     function paintAttachments() {
       attachStrip.replaceChildren();
       pendingImages.forEach((im, i) => {
+        if (im.label) { attachStrip.appendChild(markChip(im, () => { pendingImages.splice(i, 1); paintAttachments(); syncComposer(); input.focus(); })); return; }
         const th = el('div', 'chat-attach-thumb');
         const img = document.createElement('img');
         img.src = im.dataUrl; img.alt = 'Pasted image ' + (i + 1);
@@ -626,6 +638,26 @@
         chip.appendChild(remove); attachStrip.appendChild(chip);
       }
       attachStrip.hidden = !pendingImages.length && !pendingText;
+    }
+    // Something the user pointed at in the browser: a close-up and its name.
+    function markChip(im, remove) {
+      const chip = el('span', 'chat-mark');
+      const face = el('button', 'chat-mark-face');
+      face.type = 'button';
+      if (im.thumb) { const img = document.createElement('img'); img.src = im.thumb; img.alt = ''; face.appendChild(img); }
+      else face.appendChild(icon(im.kind === 'alert' ? 'alert' : 'mark'));
+      face.appendChild(el('span', 'chat-mark-name', im.label));
+      const full = im.dataUrl || (str(im.data).startsWith('data:') ? im.data : '');
+      if (full) { face.title = 'See the whole picture'; face.addEventListener('click', () => openImageLightbox(full)); } else face.disabled = true;
+      chip.appendChild(face);
+      if (remove) {
+        const x = el('button', 'chat-mark-x');
+        x.type = 'button'; x.title = 'Remove'; x.setAttribute('aria-label', `Remove ${im.label}`);
+        x.appendChild(icon('cross'));
+        x.addEventListener('click', remove);
+        chip.appendChild(x);
+      }
+      return chip;
     }
     function addImageFile(file) {
       if (!file || !/^image\//.test(file.type)) return false;
@@ -668,6 +700,119 @@
     let queued = [];
     let queuePaused = false;
     let sendNowItem = null;
+
+    // ── usage limit ──
+    // A reply refused on a usage limit holds the queue until the limit resets.
+    // { until: ms or 0 when the CLI gave no time, failed: the typed message that was refused }
+    let hold = null;
+    let holdTimer = null;
+    let holdTries = 0;
+    let limitHit = false;
+    let limitResetsAt = 0;
+    let lastSent = null;
+    const HOLD_RETRY_MS = 60000;
+    const holdBar = el('div', 'chat-hold');
+    holdBar.setAttribute('role', 'status');
+    holdBar.hidden = true;
+    dock.insertBefore(holdBar, form);
+
+    const jobs = window.HuskChatJobs.create({
+      tabId, el, icon, fmtTokens,
+      openAgent: (id) => { if (typeof o.onOpenAgent === 'function') o.onOpenAgent(id); },
+      leave: () => input.focus(),
+    });
+    dock.insertBefore(jobs.el, form);
+
+    function clockAt(ms) {
+      const d = new Date(ms);
+      const time = clock(d);
+      return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+    }
+    function startHold(until, failed) {
+      const earliest = holdTries ? Date.now() + HOLD_RETRY_MS * holdTries : 0;
+      hold = { until: until ? Math.max(until + 1000, earliest) : 0, failed: failed || null };
+      watchHold();
+    }
+    function watchHold() {
+      clearInterval(holdTimer);
+      // Checked against the clock each second, so a machine that slept through
+      // the reset sends on waking.
+      holdTimer = hold && hold.until ? setInterval(() => { if (Date.now() >= hold.until) endHold(); }, 1000) : null;
+      paintHold();
+      paintQueue();
+    }
+    function endHold() {
+      clearInterval(holdTimer);
+      holdTimer = null;
+      hold = null;
+      paintHold();
+      paintQueue();
+      flushQueue();
+    }
+    function paintHold() {
+      holdBar.replaceChildren();
+      holdBar.hidden = !hold;
+      if (!hold) return;
+      const waits = queued.length || hold.failed;
+      holdBar.appendChild(el('span', 'chat-hold-text', hold.until
+        ? `Usage limit reached. Resets ${clockAt(hold.until)}.${queued.length ? ' Queued messages send then.' : ''}`
+        : `Usage limit reached. ${agentName} did not say when it resets.`));
+      const add = (label, title, run) => {
+        const b = el('button', 'chat-hold-btn', label);
+        b.type = 'button'; b.title = title;
+        b.addEventListener('click', run);
+        holdBar.appendChild(b);
+        return b;
+      };
+      if (!hold.until) {
+        const time = el('input', 'chat-hold-time');
+        time.type = 'time';
+        time.setAttribute('aria-label', 'Time to send');
+        holdBar.appendChild(time);
+        add('Send at this time', 'Send the waiting messages at this time', () => {
+          const m = /^(\d\d):(\d\d)$/.exec(time.value);
+          if (!m) { time.focus(); return; }
+          const at = new Date();
+          at.setHours(Number(m[1]), Number(m[2]), 0, 0);
+          if (at.getTime() <= Date.now()) at.setDate(at.getDate() + 1);
+          queueFailed();
+          hold.until = at.getTime();
+          watchHold();
+        });
+      } else if (hold.failed) {
+        add('Send my message then', 'Queue the message that was refused and send it when the limit resets', () => { queueFailed(); watchHold(); });
+      }
+      if (waits) add('Try now', 'Send without waiting for the reset', () => { queueFailed(); endHold(); });
+      else add('Dismiss', 'Stop waiting for the reset', endHold);
+      if (typeof window.huskMoveDiscussion === 'function') {
+        const other = add('Use another CLI', 'Continue this discussion with another CLI', (e) => { e.stopPropagation(); window.huskMoveDiscussion(tabId, other); });
+      }
+    }
+    function queueFailed() {
+      if (hold.failed) queued.unshift(hold.failed);
+      hold.failed = null;
+    }
+    // Reads limits off the live stream. A message the queue sent goes back to
+    // its front; one the user typed is offered instead.
+    function watchLimit(event) {
+      if (event.type === 'limit') {
+        limitHit = !!event.rejected;
+        const full = (event.windows || []).filter((w) => w.pct >= 100).map((w) => w.resetsAt || 0);
+        limitResetsAt = event.resetsAt || Math.max(0, ...full);
+        if (hold && !hold.until && limitResetsAt > Date.now()) { hold.until = limitResetsAt + 1000; watchHold(); }
+        return;
+      }
+      if (event.type !== 'turn_end' && event.type !== 'error') return;
+      const phrase = window.HuskUsage && window.HuskUsage.matchLimitPhrase(event.text);
+      const failed = event.type === 'error' || event.isError;
+      if (failed && (limitHit || event.limitKind === 'usage' || phrase)) {
+        const sent = lastSent;
+        if (sent && sent.fromQueue) { queued.unshift({ text: sent.text, images: sent.images, at: sent.at }); holdTries += 1; }
+        startHold(limitResetsAt, sent && !sent.fromQueue ? { text: sent.text, images: sent.images, at: sent.at } : null);
+      } else if (!failed) holdTries = 0;
+      limitHit = false;
+      limitResetsAt = 0;
+    }
     function paintQueue() {
       queueBox.replaceChildren();
       queued.forEach((q, i) => {
@@ -678,34 +823,14 @@
         const time = messageTime(q.at);
         if (time) row.appendChild(time);
         const tag = el('span', 'chat-queued-tag');
-        tag.appendChild(el('span', 'chat-queued-label', 'Queued'));
+        tag.appendChild(el('span', 'chat-queued-label', hold ? (hold.until ? `Sends ${clockAt(hold.until)}` : 'Waiting for the limit') : 'Queued'));
         const sendNow = el('button', 'chat-queue-send', q === sendNowItem ? 'Sending now…' : 'Send now');
         sendNow.type = 'button';
         sendNow.disabled = starting || exited || destroyed || gatePending || !!sendNowItem;
         sendNow.title = q === sendNowItem
           ? 'Interrupting the current reply to send this message'
           : 'Stop the current reply and send this message now';
-        sendNow.addEventListener('click', () => {
-          if (starting || exited || destroyed || gatePending || sendNowItem) return;
-          const index = queued.indexOf(q);
-          if (index < 0) return;
-          queued.splice(index, 1);
-          if (running) {
-            queued.unshift(q);
-            sendNowItem = q;
-            paintQueue();
-            doStop().then((res) => {
-              if (res && res.ok === false && sendNowItem === q) {
-                sendNowItem = null;
-                paintQueue();
-                apply({ type: 'error', text: 'Could not interrupt the current reply. The message remains queued.' });
-              }
-            });
-            return;
-          }
-          paintQueue();
-          doSend(q.text, q.images, q.at);
-        });
+        sendNow.addEventListener('click', () => sendQueuedNow(q));
         tag.appendChild(sendNow);
         const x = el('button', 'chat-queue-x', '\u00d7');
         x.type = 'button';
@@ -714,6 +839,7 @@
         x.addEventListener('click', () => {
           if (q === sendNowItem) sendNowItem = null;
           queued.splice(i, 1);
+          paintHold();
           paintQueue();
         });
         tag.appendChild(x);
@@ -723,15 +849,39 @@
       queueBox.hidden = !queued.length;
       if (queued.length) { if (queueBox.parentNode !== list) list.appendChild(queueBox); updateTyping(); }
       else if (queueBox.parentNode) queueBox.remove();
-      forceScroll = true;
+      syncComposer();
       schedule();
     }
+    // Stop the running reply and send one queued item now. Shared by the per-item
+    // Send now button and the Enter-again shortcut on an empty composer.
+    function sendQueuedNow(q) {
+      if (starting || exited || destroyed || gatePending || sendNowItem) return;
+      const index = queued.indexOf(q);
+      if (index < 0) return;
+      queued.splice(index, 1);
+      if (running) {
+        queued.unshift(q);
+        sendNowItem = q;
+        paintQueue();
+        doStop().then((res) => {
+          if (res && res.ok === false && sendNowItem === q) {
+            sendNowItem = null;
+            paintQueue();
+            apply({ type: 'error', text: 'Could not interrupt the current reply. The message remains queued.' });
+          }
+        });
+        return;
+      }
+      if (hold) { hold = null; clearInterval(holdTimer); paintHold(); }
+      paintQueue();
+      doSend(q.text, q.images, q.at, true);
+    }
     function flushQueue() {
-      if (queuePaused || !queued.length || running || starting || exited || destroyed || gatePending) return;
+      if (queuePaused || hold || !queued.length || running || starting || exited || destroyed || gatePending) return;
       const next = queued.shift();
       if (next === sendNowItem) sendNowItem = null;
       paintQueue();
-      doSend(next.text, next.images, next.at);
+      doSend(next.text, next.images, next.at, true);
     }
     // Prompt history on the arrow keys, shell style: Up from the start of the
     // field walks back through what was sent, Down walks forward and the last
@@ -775,7 +925,7 @@
 
     function syncComposer() {
       const busy = running || starting || exited;
-      send.disabled = busy || (!input.value.trim() && !pendingImages.length && !pendingText);
+      send.disabled = busy || (!input.value.trim() && !pendingImages.some((im) => !im.label) && !pendingText);
       send.hidden = running || exited;
       stop.hidden = !running;
       restart.hidden = !exited || typeof o.onRestart !== 'function';
@@ -783,8 +933,10 @@
       pane.classList.toggle('is-exited', exited);
       input.placeholder = exited ? `${agentName} has exited. Press Restart to start a new session.`
         : starting ? `Starting ${agentName}...`
-          : running ? `Message ${agentName}  (Enter queues it for after this reply)`
-            : `Message ${agentName}  (Enter to send, Shift+Enter for a new line)`;
+          : hold ? `Message ${agentName}  (Enter queues it until the limit resets)`
+          : running ? (queued.length ? 'Your message is in queue. Press Enter again to send it now' : `Message ${agentName}  (Enter queues it for after this reply)`)
+            : pendingImages.some((im) => im.label) ? 'Say what should change'
+              : `Message ${agentName}  (Enter to send, Shift+Enter for a new line)`;
     }
 
     // A command the agent does not offer over the wire, unless it is one that
@@ -813,18 +965,27 @@
         if (typeof action === 'function') {
           chip.type = 'button';
           chip.setAttribute('aria-haspopup', 'menu');
-          chip.addEventListener('click', (ev) => { ev.stopPropagation(); action(chip); });
+          chip.addEventListener('click', (ev) => { ev.stopPropagation(); closeModelMenu(); action(chip); });
         }
         meta.appendChild(chip);
       });
       // The model chip opens the picker (ACP lists come from the agent, claude's
       // from Husk's catalog). Shown even before a model is known, as 'Model'.
-      const mb = el('button', 'chat-chip chat-model-btn' + (modelPrompt ? ' chat-model-btn--pick' : ''), modelPrompt ? 'Select model' : (state.model ? str(state.model) : 'Model'));
+      const mb = el('button', 'chat-chip chat-model-btn' + (modelPrompt ? ' chat-model-btn--pick' : ''), modelPrompt ? 'Select model' : (state.model ? modelName() : 'Model'));
       mb.type = 'button';
-      mb.title = modelPrompt ? `Pick a model for ${agentName}` : state.model ? `Model: ${str(state.model)}. Click to switch` : 'Model. Click to pick one';
+      mb.title = modelPrompt ? `Pick a model for ${agentName}` : state.model ? `Model: ${modelName()}. Click to switch` : 'Model. Click to pick one';
       mb.setAttribute('aria-haspopup', 'menu');
       mb.addEventListener('click', (ev) => { ev.stopPropagation(); toggleModelMenu(); });
       meta.appendChild(mb);
+      const levels = effortLevels();
+      if (levels.length && !modelPrompt) {
+        const eb = el('button', 'chat-chip chat-model-btn chat-effort-btn', state.effort ? `Effort: ${effortName(state.effort)}` : 'Effort');
+        eb.type = 'button';
+        eb.title = 'How hard the model thinks. Click to change';
+        eb.setAttribute('aria-haspopup', 'menu');
+        eb.addEventListener('click', (ev) => { ev.stopPropagation(); if (menuFor === 'effort') closeModelMenu(); else openEffortMenu(); });
+        meta.appendChild(eb);
+      }
       const usage = state.usage;
       const used = Number(usage && usage.used);
       const size = Number(usage && usage.size);
@@ -873,6 +1034,38 @@
     modelMenu.hidden = true;
     dock.appendChild(modelMenu);
     let modelMenuOpen = false;
+    let menuFor = '';
+    const listedModels = () => (state.models && Array.isArray(state.models.available) ? state.models.available : []);
+    const modelName = () => window.HuskModels.label(state.model, listedModels());
+    const effortName = (level) => (level === 'xhigh' ? 'Extra high' : level[0].toUpperCase() + level.slice(1));
+    // Opens the shared menu right above the chip it belongs to.
+    function showMenu(kind) {
+      document.getElementById('chat-context-menu')?.closeMenu?.();
+      const chip = meta.querySelector(kind === 'effort' ? '.chat-effort-btn' : '.chat-model-btn');
+      const box = dock.getBoundingClientRect();
+      const at = (chip || form).getBoundingClientRect();
+      const width = Math.min(320, box.width - 16);
+      modelMenu.style.width = `${width}px`;
+      modelMenu.style.left = `${Math.max(8, Math.min(at.left - box.left, box.width - width - 8))}px`;
+      modelMenu.style.bottom = `${box.bottom - at.top + 6}px`;
+      modelMenu.style.maxHeight = `${Math.min(380, at.top - 16)}px`;
+      modelMenu.hidden = false;
+      modelMenuOpen = true;
+      menuFor = kind;
+    }
+    function focusMenu() {
+      const row = modelMenu.querySelector('.is-current') || modelMenu.querySelector('.chat-model-item');
+      if (!row) return;
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: 'nearest' });
+    }
+    modelMenu.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeModelMenu(); input.focus(); return; }
+      if ((ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') || ev.target.tagName === 'INPUT') return;
+      ev.preventDefault();
+      const rows = [...modelMenu.querySelectorAll('.chat-model-item')];
+      rows[(rows.indexOf(document.activeElement) + (ev.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus();
+    });
     async function modelChoices() {
       return window.HuskModels.load({ command: o.agentCommand || agentName,
         available: state.models && state.models.available || [], current: state.models && state.models.current });
@@ -880,17 +1073,16 @@
 
     async function openModelMenu() {
       modelMenu.replaceChildren(el('div', 'chat-model-note', 'Loading models...'));
-      modelMenu.hidden = false;
-      modelMenuOpen = true;
+      showMenu('model');
       const { rows, current, sourceLabel } = await modelChoices();
-      if (!modelMenuOpen) return;
+      if (menuFor !== 'model') return;
       modelMenu.replaceChildren();
       const head = el('div', 'chat-model-head', 'Model');
       if (sourceLabel) head.appendChild(el('span', 'chat-model-source', sourceLabel));
       modelMenu.appendChild(head);
       if (!rows.length) modelMenu.appendChild(el('div', 'chat-model-note', `No model list for ${agentName} yet.`));
       for (const m of rows) {
-        modelMenu.appendChild(window.HuskModels.item(m, current || rows.find(row => row.id === state.model || row.name === state.model)?.id, (id, name) => { closeModelMenu(); chooseModel(id, name); }));
+        modelMenu.appendChild(window.HuskModels.item(m, current || (window.HuskModels.find(listedModels(), state.model) || window.HuskModels.find(rows, state.model))?.id, (id, name) => { closeModelMenu(); chooseModel(id, name); }));
       }
       // Any id the CLI accepts, for a model newer than every list here.
       const custom = el('form', 'chat-model-custom');
@@ -902,14 +1094,35 @@
       custom.addEventListener('submit', (ev) => { ev.preventDefault(); const v = ci.value.trim(); if (!v) return; closeModelMenu(); chooseModel(v, v); });
       custom.addEventListener('click', (ev) => ev.stopPropagation());
       modelMenu.appendChild(custom);
+      focusMenu();
     }
-    function closeModelMenu() { modelMenuOpen = false; modelMenu.hidden = true; }
-    function toggleModelMenu() { if (modelMenuOpen) closeModelMenu(); else openModelMenu(); }
+    // The levels the CLI lists for the model in use, or none.
+    function effortLevels() {
+      const row = window.HuskModels.find(listedModels(), state.model) || listedModels()[0];
+      return row && Array.isArray(row.efforts) ? row.efforts : [];
+    }
+    function openEffortMenu() {
+      modelMenu.replaceChildren(el('div', 'chat-model-head', 'Effort'));
+      for (const level of effortLevels()) {
+        modelMenu.appendChild(window.HuskModels.item({ id: level, name: effortName(level) }, state.effort, () => { closeModelMenu(); chooseEffort(level); }));
+      }
+      showMenu('effort');
+      focusMenu();
+    }
+    async function chooseEffort(level) {
+      let res = null;
+      try { res = await api.setEffort({ tabId, effort: level }); } catch (err) { res = { ok: false, error: err && err.message }; }
+      if (!res || !res.ok) { apply({ type: 'error', text: `Could not change effort: ${(res && res.error) || 'no reason given'}` }); return; }
+      apply({ type: 'status', text: `Effort set to ${effortName(level)}` });
+    }
+    function closeModelMenu() { modelMenuOpen = false; menuFor = ''; modelMenu.hidden = true; }
+    function toggleModelMenu() { if (menuFor === 'model') closeModelMenu(); else openModelMenu(); }
     // Held so destroy() can remove it: a document-level listener left behind
     // keeps this whole pane's closure alive after the pane is gone, so every
     // chat opened in a session would pile up until the next reload.
     const onDocClick = (ev) => { if (modelMenuOpen && !modelMenu.contains(ev.target)) closeModelMenu(); };
     document.addEventListener('click', onDocClick);
+    window.addEventListener('resize', closeModelMenu);
     async function chooseModel(modelId, modelName) {
       if (!modelId) return;
       if (running) { apply({ type: 'status', text: 'Wait for the current reply to finish, then switch the model.' }); return; }
@@ -923,15 +1136,21 @@
 
     let gateOpen = false;
     let gatePending = false;
-    function doSend(textArg, imagesArg, atArg) {
+    function doSend(textArg, imagesArg, atArg, fromQueue) {
       const text = str(textArg === undefined ? pendingText + input.value : textArg).replace(/\s+$/, '').replace(/^\s*\n/, '');
       const images = imagesArg !== undefined ? (imagesArg || []) : (textArg === undefined ? pendingImages.slice() : []);
-      if ((!text.trim() && !images.length) || exited || destroyed) return false;
+      if ((!text.trim() && !images.some((im) => !im.label)) || exited || destroyed) return false;
       // /model is Husk's own: the CLI's TUI command does nothing over the wire.
       const mm = /^\/model(?:\s+(\S+))?\s*$/.exec(text);
       if (mm && textArg === undefined) {
         input.value = ''; autogrow(); closeAc(); syncComposer();
         if (mm[1]) chooseModel(mm[1], mm[1]); else openModelMenu();
+        return true;
+      }
+      const em = /^\/effort(?:\s+(\S+))?\s*$/.exec(text);
+      if (em && textArg === undefined && effortLevels().length) {
+        input.value = ''; autogrow(); closeAc(); syncComposer();
+        if (em[1]) chooseEffort(em[1].toLowerCase()); else openEffortMenu();
         return true;
       }
       // Host compaction only claims /compact when it can actually run here;
@@ -957,9 +1176,11 @@
         return true;
       }
       const sentAt = timestampValue(atArg) || Date.now();
-      if (running || starting) {
+      if (running || starting || (hold && !fromQueue)) {
         queued.push({ text, images, at: sentAt });
         if (textArg === undefined) { input.value = ''; autogrow(); closeAc(); pendingImages = []; pendingText = ''; paintAttachments(); }
+        forceScroll = true;
+        paintHold();
         paintQueue();
         return true;
       }
@@ -983,7 +1204,7 @@
             if (destroyed) return;
             if (!ok) { restoreQueued(); return; }
             gateOpen = true;
-            try { doSend(textArg, imagesArg, atArg); } finally { gateOpen = false; }
+            try { doSend(textArg, imagesArg, atArg, fromQueue); } finally { gateOpen = false; }
           }, () => { gatePending = false; restoreQueued(); });
           return true;
         }
@@ -999,7 +1220,8 @@
         paint();
       }
       if (textArg === undefined) { input.value = ''; autogrow(); closeAc(); pendingImages = []; pendingText = ''; paintAttachments(); }
-      apply({ type: 'user', text, at: sentAt, images: images.map((im) => ({ mimeType: im.mimeType, data: im.dataUrl })) });
+      lastSent = { text, images, at: sentAt, fromQueue: !!fromQueue };
+      apply({ type: 'user', text, at: sentAt, images: images.map((im) => ({ mimeType: im.mimeType, data: im.dataUrl, label: im.label, thumb: im.thumb, details: im.details, kind: im.kind })) });
       forceScroll = true;
       // Running flips now rather than on the next frame, so a second Enter in
       // the same frame cannot send twice.
@@ -1012,7 +1234,7 @@
         .then(() => {
           if (sendingSequence !== promptSequence || destroyed || exited) return { ok: true };
           preparingPrompt = false;
-          return api.prompt({ tabId, text, at: sentAt, images: images.map((im) => ({ mimeType: im.mimeType, data: im.data })) });
+          return api.prompt({ tabId, text, at: sentAt, images: images.map((im) => ({ mimeType: im.mimeType, data: im.data, label: im.label, details: im.details })) });
         })
         .then((res) => { if (res && res.ok === false) apply({ type: 'error', text: res.error || 'The agent did not take that message.' }); })
         .catch((err) => apply({ type: 'error', text: (err && err.message) || 'The agent did not take that message.' }));
@@ -1198,6 +1420,9 @@
         if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); acceptAc(); return; }
         if (e.key === 'Escape') { e.preventDefault(); acDismissed = true; closeAc(); return; }
       }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && running && !sendNowItem && !input.value && !pendingText && queued.length) {
+        e.preventDefault(); sendQueuedNow(queued[queued.length - 1]); return;
+      }
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); return; }
       if (e.key === 'Escape' && editingKey) { e.preventDefault(); cancelEdit(true); return; }
       if (e.key === 'Escape' && running) { e.preventDefault(); doStop(); return; }
@@ -1240,6 +1465,7 @@
     function imageRow(images) {
       const wrap = el('div', 'chat-bubble-images');
       for (const im of images) {
+        if (im && im.label) { wrap.appendChild(markChip(im)); continue; }
         if (im && im.dataUrl) { const img = document.createElement('img'); img.src = im.dataUrl; img.alt = 'Attached image'; makeViewable(img); wrap.appendChild(img); }
         else if (im && typeof im.data === 'string' && im.data.startsWith('data:')) { const img = document.createElement('img'); img.src = im.data; img.alt = 'Attached image'; makeViewable(img); wrap.appendChild(img); }
         else wrap.appendChild(el('span', 'chat-bubble-image-tile', str(im && im.mimeType ? im.mimeType.replace('image/', '') : 'image')));
@@ -1272,7 +1498,7 @@
       row.appendChild(bubble);
       const time = messageTime(it.at);
       if (time) row.appendChild(time);
-      return { el: row, update() {} };
+      return { el: row, reveal() { const more = row.querySelector('.chat-user-more[aria-expanded="false"]'); if (more) more.click(); }, update() {} };
     }
 
     function buildText() {
@@ -1313,6 +1539,7 @@
       });
       return {
         el: row,
+        reveal() { if (body.hidden) head.click(); },
         update(it) {
           last = it;
           dirty = true;
@@ -1348,8 +1575,68 @@
       try { return JSON.stringify(v, null, 2); } catch (_) { return str(v); }
     }
 
-    const TOOL_VERB = { running: 'Running:', done: 'Ran:', error: 'Failed:' };
-    const TOOL_PILL = { running: 'Running', waiting: 'Waiting for approval', done: 'Done', error: 'Failed' };
+    const TOOL_VERB = { running: 'Running:', done: 'Ran:', error: 'Failed:', stopped: 'Stopped:' };
+    const TOOL_PILL = { running: 'Running', waiting: 'Waiting for approval', done: 'Done', error: 'Failed', stopped: 'Stopped' };
+
+    // The file an edit call wrote, or '' when it names none.
+    function writtenPath(it) {
+      if (it.toolKind !== 'edit') return '';
+      const inp = it.input && typeof it.input === 'object' ? it.input : {};
+      return str((it.locations || [])[0] || inp.file_path || inp.path || ((it.diffs || [])[0] || {}).path);
+    }
+    function openFileButton(path, fromRepo) {
+      const b = el('button', 'chat-file-open');
+      b.type = 'button';
+      b.title = 'Open ' + path;
+      b.setAttribute('aria-label', b.title);
+      b.appendChild(icon('open'));
+      b.addEventListener('click', () => { if (typeof o.onOpenFile === 'function') o.onOpenFile(path, !!fromRepo); });
+      return b;
+    }
+
+    // The picture a finished call read or made, or '' when it names none.
+    function picturePath(it) {
+      const inp = it.input && typeof it.input === 'object' ? it.input : {};
+      const path = str(inp.file_path || inp.path || (it.locations || [])[0]);
+      return it.status === 'done' && /\.(?:png|jpe?g|gif|webp)$/i.test(path) ? path : '';
+    }
+    const PICTURE_W = 520;
+    // The picture as a data address, no wider than wide.
+    async function readPicture(path, wide) {
+      const res = await window.husk.fs.chatImage({ tabId, path }).catch(() => null);
+      if (!res || !res.ok) return '';
+      const { width, height, data } = res.pixels;
+      const whole = document.createElement('canvas');
+      whole.width = width; whole.height = height;
+      whole.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, data.length), width, height), 0, 0);
+      if (width <= wide) return whole.toDataURL();
+      const small = document.createElement('canvas');
+      small.width = wide; small.height = Math.max(1, Math.round(height * wide / width));
+      small.getContext('2d').drawImage(whole, 0, 0, small.width, small.height);
+      return small.toDataURL();
+    }
+    // Read once it scrolls into view, so a long thread loads only what is looked at.
+    function pictureOf(path) {
+      const box = el('button', 'chat-tool-picture');
+      box.type = 'button';
+      box.title = 'See the whole picture';
+      box.setAttribute('aria-label', `See ${path.split(/[\\/]/).pop()}`);
+      box.addEventListener('click', async () => openImageLightbox(await readPicture(path, Infinity)));
+      const seen = new IntersectionObserver(async (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        seen.disconnect();
+        const src = await readPicture(path, PICTURE_W);
+        if (!src) { box.remove(); return; }
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = src;
+        await img.decode().catch(() => {});
+        box.replaceChildren(img);
+        if (pinned) toBottom();
+      }, { root: scroller });
+      seen.observe(box);
+      return box;
+    }
 
     // A tool call is one light line: a status glyph, a verb and what it ran.
     // Pressing the line opens it in place into a card that shows the call two
@@ -1364,6 +1651,7 @@
       const glyph = el('span', 'chat-tool-glyph');
       const text = el('span', 'chat-tool-text');
       const verb = el('span', 'chat-tool-verb');
+      let shownPicture = '';
       const title = el('span', 'chat-tool-title');
       const detail = el('span', 'chat-tool-detail');
       text.appendChild(verb);
@@ -1405,7 +1693,15 @@
       const body = el('div', 'chat-tool-body');
       card.appendChild(bar);
       card.appendChild(body);
-      item.appendChild(head);
+      const row = el('div', 'chat-tool-row');
+      const acts = el('span', 'chat-tool-acts');
+      const halt = el('button', 'chat-tool-stop', 'Stop');
+      halt.type = 'button';
+      halt.title = 'Stop this command and the reply it belongs to';
+      halt.addEventListener('click', () => { halt.disabled = true; doStop().then(() => { halt.disabled = false; }); });
+      row.append(head, acts);
+      let actsKey = '';
+      item.appendChild(row);
       item.appendChild(card);
       item.appendChild(diffs);
 
@@ -1497,10 +1793,18 @@
 
       return {
         el: item,
+        reveal(query) {
+          if (card.hidden) head.click();
+          const inside = () => body.textContent.toLowerCase().includes(query);
+          for (const s of ['input', 'output']) {
+            if (inside()) break;
+            if (!sideTg.btns[s].disabled) sideTg.btns[s].click();
+          }
+        },
         update(it, pending, waiting) {
           last = it;
           dirty = true;
-          const status = it.status === 'done' || it.status === 'error' ? it.status : 'running';
+          const status = TOOL_VERB[it.status] ? it.status : 'running';
           const isWaiting = status === 'running' && !!(waiting && waiting.has(it.id));
           item.dataset.status = it.status || 'running';
           if (isWaiting) item.dataset.waiting = '1'; else delete item.dataset.waiting;
@@ -1508,7 +1812,19 @@
             lastWaiting = isWaiting;
             glyph.dataset.state = isWaiting ? 'waiting' : status;
             glyph.replaceChildren(status === 'running' && !isWaiting ? el('span', 'chat-spin')
-              : icon(isWaiting ? 'lock' : status === 'done' ? 'check' : 'cross'));
+              : icon(isWaiting ? 'lock' : status === 'done' ? 'check' : status === 'stopped' ? 'stop' : 'cross'));
+          }
+          const file = status === 'done' && typeof o.onOpenFile === 'function' ? writtenPath(it) || picturePath(it) : '';
+          const picture = picturePath(it);
+          if (picture !== shownPicture) {
+            shownPicture = picture;
+            item.querySelector('.chat-tool-picture')?.remove();
+            if (picture) item.appendChild(pictureOf(picture));
+          }
+          const wanted = status === 'running' && !isWaiting ? 'stop' : file;
+          if (wanted !== actsKey) {
+            actsKey = wanted;
+            acts.replaceChildren(...(wanted === 'stop' ? [halt] : file ? [openFileButton(file)] : []));
           }
           verb.textContent = TOOL_VERB[status];
           title.textContent = str(it.title) || 'Tool';
@@ -1547,9 +1863,10 @@
           const asking = str(it.title) === 'AskUserQuestion' && Array.isArray(it.input?.questions);
           const live = !it.decision && pending.indexOf(it.requestId) !== -1;
           card.classList.toggle('is-resolved', !live);
+          card.classList.toggle('is-site', !!it.site && live);
           if (!live) {
             const line = el('div', 'chat-perm-line');
-            line.appendChild(icon('shield', 'chat-perm-icon'));
+            line.appendChild(icon(it.site ? 'globe' : 'shield', 'chat-perm-icon'));
             line.appendChild(el('span', 'chat-perm-tool', asking ? 'Question' : str(it.title)));
             if (it.detail) line.appendChild(el('span', 'chat-perm-detail-inline', str(it.detail)));
             const verdict = it.decision ? (asking ? (it.decision === 'allow' ? 'Answered' : 'Dismissed') : decisionLabel(it)) : 'Expired: agent restarted';
@@ -1559,6 +1876,7 @@
             card.appendChild(line);
             return;
           }
+          if (it.site) { paintSite(card, it); if (!wired) { wired = true; forceScroll = true; } return; }
           const head = el('div', 'chat-perm-head');
           head.appendChild(el('span', 'chat-pill chat-pill-time', created));
           const pill = el('span', 'chat-pill chat-pill-status', asking ? 'Waiting for your answer' : 'Waiting for approval');
@@ -1682,6 +2000,46 @@
       };
     }
 
+    // Husk's own question about a page: who asks, for what, and where. Words of the
+    // page's own stand apart, under their own heading.
+    function paintSite(card, it) {
+      const s = it.site;
+      const who = agentName.charAt(0).toUpperCase() + agentName.slice(1);
+      const wants = {
+        open: `${who} wants to open`, read: `The page moved on. ${who} wants to read`, use: `${who} wants to click and type on`,
+        do: `${who} wants to ${str(it.title).charAt(0).toLowerCase()}${str(it.title).slice(1)} on`,
+      };
+      const words = el('div', 'chat-site-words');
+      words.appendChild(el('div', 'chat-site-ask', wants[s.what] || wants.use));
+      words.appendChild(el('div', 'chat-site-name', str(s.name)));
+      card.appendChild(words);
+      const plain = str(s.url).replace(/^https?:\/\//, '').replace(/\/$/, '');
+      if (plain !== str(s.name) && (s.what === 'open' || s.what === 'read')) card.appendChild(el('div', 'chat-site-url', str(s.url)));
+      if (s.says) { const said = el('div', 'chat-site-says'); said.appendChild(el('span', '', 'The page calls it')); said.appendChild(el('q', '', str(s.says))); card.appendChild(said); }
+      if (s.what === 'open' && s.web) card.appendChild(el('div', 'chat-site-note', str(s.note) || 'It opens in an isolated browser, away from your files and network.'));
+      const actions = el('div', 'chat-perm-actions');
+      const all = [];
+      const answer = (opt, cls) => {
+        const b = el('button', cls, str(opt.name));
+        b.type = 'button';
+        // A click already on its way when the card appears does not answer it.
+        b.disabled = true;
+        b.addEventListener('click', () => {
+          for (const other of all) other.disabled = true;
+          api.permission({ tabId, requestId: it.requestId, optionId: opt.optionId }).catch(() => {});
+          apply({ type: 'permission_resolved', requestId: it.requestId, optionId: opt.optionId });
+        });
+        all.push(b);
+        return b;
+      };
+      const options = it.options || [];
+      const wide = options.find((o) => o.kind === 'allow_always');
+      for (const opt of options) if (opt !== wide) actions.appendChild(answer(opt, opt.kind === 'allow_once' ? 'btn-primary chat-perm-btn' : 'ghost-btn chat-perm-btn'));
+      if (wide) actions.appendChild(answer(wide, 'chat-site-wide'));
+      setTimeout(() => { for (const b of all) b.disabled = false; }, 400);
+      card.appendChild(actions);
+    }
+
     const PLAN_MARK = { completed: '✓', in_progress: '◐', pending: '○' };
     function buildPlan() {
       const card = el('div', 'chat-item chat-plan');
@@ -1751,7 +2109,10 @@
             row.appendChild(el('span', 'chat-changes-path', str(f.path)));
             row.appendChild(statSpan(f.adds, f.dels));
             row.addEventListener('click', () => openCanvas({ tab: 'changes', path: str(f.path) }));
-            ul.appendChild(row);
+            const line = el('div', 'chat-changes-line');
+            line.appendChild(row);
+            if (f.status !== 'deleted' && typeof o.onOpenFile === 'function') line.appendChild(openFileButton(str(f.path), true));
+            ul.appendChild(line);
           }
           if (files.length > CHANGES_SHOWN) {
             const more = el('button', 'chat-changes-row chat-changes-more', 'and ' + (files.length - CHANGES_SHOWN) + ' more');
@@ -1852,6 +2213,7 @@
             if (it.isError && it.text) row.appendChild(el('div', 'chat-meta-error', str(it.text)));
             return;
           }
+          if (it.job) row.appendChild(icon({ error: 'cross', stopped: 'stop' }[it.job] || 'check', `chat-job-mark is-${it.job}`));
           row.appendChild(el('span', it.isError ? 'chat-meta-error' : 'chat-meta-line', str(it.text)));
         },
       };
@@ -1860,6 +2222,33 @@
     const BUILDERS = { user: buildUser, text: buildText, thought: buildThought, tool: buildTool, permission: buildPermission, plan: buildPlan, changes: buildChanges, pr: buildPr, meta: buildMeta };
 
     // ── paint ──
+
+    const jump = el('button', 'chat-jump');
+    jump.type = 'button';
+    jump.hidden = true;
+    jump.title = 'Go to the latest message';
+    jump.appendChild(icon('down'));
+    const jumpLabel = el('span', '', 'Latest');
+    jump.appendChild(jumpLabel);
+    jump.addEventListener('click', () => { pinned = true; toBottom(); syncJump(); });
+    // Someone who scrolls up is often looking for something said before.
+    const seek = el('button', 'chat-seek', 'Find');
+    seek.type = 'button';
+    seek.appendChild(el('kbd', '', /mac/i.test(navigator.platform) ? '\u2318F' : 'Ctrl F'));
+    seek.addEventListener('click', () => find.open());
+    const upThread = el('div', 'chat-up');
+    upThread.append(jump, seek);
+    upThread.hidden = true;
+    dock.appendChild(upThread);
+    let seenItems = 0;
+    // Offered while the reader is up the thread, counting what arrived below.
+    function syncJump() {
+      const n = Array.isArray(state.items) ? state.items.length : 0;
+      if (pinned) seenItems = n;
+      jump.hidden = upThread.hidden = pinned || scroller.clientHeight <= 0;
+      const fresh = n - seenItems;
+      jumpLabel.textContent = fresh > 0 ? `${fresh} new` : 'Latest';
+    }
 
     function nearBottom() {
       return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= NEAR_BOTTOM_PX;
@@ -1871,9 +2260,16 @@
     let lastScrollTop = 0;
     let restoreScrollPending = false;
     let restoreScrollTop = 0;
-    let pinning = false;
-    function toBottom() { pinning = true; scroller.scrollTop = scroller.scrollHeight; requestAnimationFrame(() => { pinning = false; }); }
-    scroller.addEventListener('scroll', () => { if (!restoreScrollPending && scroller.clientHeight > 0) { lastScrollTop = scroller.scrollTop; if (!pinning) pinned = nearBottom(); } });
+    // Where the thread was last put by itself. Up from there, in a box of the same
+    // size, is the reader's own scroll; anything else that moves it is layout.
+    let put = { top: 0, box: '' };
+    const boxOf = () => `${scroller.clientWidth}x${scroller.clientHeight}`;
+    function toBottom() { scroller.scrollTop = scroller.scrollHeight; put = { top: scroller.scrollTop, box: boxOf() }; }
+    function noticeReader() {
+      if (nearBottom()) pinned = true;
+      else if (boxOf() === put.box && scroller.scrollTop < put.top - 1) pinned = false;
+    }
+    scroller.addEventListener('scroll', () => { if (restoreScrollPending || scroller.clientHeight <= 0) return; lastScrollTop = scroller.scrollTop; noticeReader(); syncJump(); });
     let resizeObserver = null;
     if (typeof ResizeObserver === 'function') {
       resizeObserver = new ResizeObserver(() => {
@@ -1888,6 +2284,8 @@
     function paint() {
       allowAll.hidden = !state.allowAll;
       if (destroyed) return;
+      // A scroll of this very moment has not been told yet.
+      if (pinned && !restoreScrollPending && scroller.clientHeight > 0) noticeReader();
       const stick = forceScroll || pinned;
       if (forceScroll) pinned = true;
       forceScroll = false;
@@ -1898,8 +2296,8 @@
       for (const it of items) {
         if (it && it.kind === 'permission' && it.toolCallId && !it.decision && pending.indexOf(it.requestId) !== -1) waiting.add(it.toolCallId);
       }
-      for (const it of items) {
-        if (!it || !it.key) continue;
+      for (const [i, it] of items.entries()) {
+        if (!it || !it.key || (it.kind === 'tool' && ev && ev.isBrowserTool(it))) continue;
         let n = nodes.get(it.key);
         const sig = sigOf(it, pending, waiting);
         if (!n) {
@@ -1907,7 +2305,9 @@
           n = build(it);
           n.sig = null;
           nodes.set(it.key, n);
-          list.appendChild(n.el);
+          // A line can go in ahead of text that is still being written.
+          const after = items[i + 1] && nodes.get(items[i + 1].key);
+          if (after) list.insertBefore(n.el, after.el); else list.appendChild(n.el);
         }
         if (n.sig !== sig) {
           n.sig = sig;
@@ -1916,9 +2316,12 @@
       }
       empty.hidden = items.length > 0;
       paintMeta();
+      jobs.update(state);
       setRunningInternal(!!state.turnOpen);
       updateTyping();
       if (stick) toBottom();
+      syncJump();
+      if (find.isOpen() && !findTimer) findTimer = setTimeout(() => { findTimer = null; find.refresh(() => found.indexOf(foundKey)); }, 250);
       if (typeof o.onState === 'function') { try { o.onState(state); } catch (_) {} }
       // Commands can land after the user already typed "/", so a fresh list
       // refreshes an open or pending popover.
@@ -1927,6 +2330,55 @@
         if (document.activeElement === input) updateAc();
       }
     }
+
+    // ── find ──
+    let found = [];
+    let foundKey = '';
+    let foundQuery = '';
+    let findTimer = null;
+    function itemText(it) {
+      const inp = it.input;
+      const files = (it.files || []).map((f) => f.path);
+      const plan = (it.entries || []).map((e) => e.content);
+      const diffs = (it.diffs || []).flatMap((d) => [d.path, d.oldText, d.newText]);
+      const input = inp && typeof inp === 'object' ? Object.values(inp).map((v) => (typeof v === 'string' ? v : rawJson(v))) : [inp];
+      return [it.text, it.title, it.detail, it.output, ...input, ...files, ...plan, ...diffs].filter(Boolean).join('\n').toLowerCase();
+    }
+    function markFound() {
+      const all = [];
+      let current = [];
+      for (const key of found) {
+        const n = nodes.get(key);
+        const ranges = n ? window.HuskFind.rangesIn(n.el, foundQuery) : [];
+        if (key === foundKey) current = ranges; else all.push(...ranges);
+      }
+      window.HuskFind.mark(tabId, all, current);
+      return current[0];
+    }
+    const find = window.HuskFind.create({
+      host: pane,
+      label: 'Find in this chat',
+      search(query) {
+        foundQuery = query.toLowerCase();
+        found = !foundQuery ? [] : (state.items || []).filter((it) => {
+          const n = nodes.get(it.key);
+          return itemText(it).includes(foundQuery) || (n && n.el.textContent.toLowerCase().includes(foundQuery));
+        }).map((it) => it.key);
+        if (!found.includes(foundKey)) foundKey = '';
+        markFound();
+        return found.length;
+      },
+      go(index) {
+        foundKey = found[index];
+        const n = nodes.get(foundKey);
+        if (!n) return;
+        if (n.reveal && !window.HuskFind.rangesIn(n.el, foundQuery).length) n.reveal(foundQuery);
+        const first = markFound();
+        const box = (first || n.el).getBoundingClientRect();
+        scroller.scrollTop += box.top - scroller.getBoundingClientRect().top - scroller.clientHeight / 3;
+      },
+      onClose() { try { input.focus(); } catch (_) {} },
+    });
 
     // Adjacent stream chunks of one kind fold into one event before reducing.
     // The reducer appends a chunk to the open block of its kind, so a+b in one
@@ -1972,6 +2424,7 @@
     function apply(eventArg) {
       if (destroyed || !eventArg || typeof eventArg !== 'object') return;
       let event = eventArg;
+      watchLimit(event);
       // A live model from this agent resolves the post-switch prompt. Replayed
       // history never reaches here, so a carried-over model cannot clear it.
       if (modelPrompt && event.type === 'session' && ev && ev.modelValue(event.model)) modelPrompt = false;
@@ -2001,9 +2454,8 @@
       const last = items.length ? items[items.length - 1] : null;
       const pendingPerm = Array.isArray(state.pending) && state.pending.length > 0;
       const streaming = !!(last && last.open && (last.kind === 'text' || last.kind === 'thought'));
-      const toolRunning = !!(last && last.kind === 'tool' && last.status === 'running');
       const show = running && !exited && !pendingPerm && !streaming;
-      typingLabel.textContent = toolRunning ? 'Running tool' : 'Thinking';
+      typingLabel.textContent = ev && ev.threadActivity ? ev.threadActivity(state) : 'Thinking';
       if (queueBox.parentNode === list && list.lastElementChild !== queueBox && (!typing.parentNode || list.lastElementChild !== typing)) list.appendChild(queueBox);
       if (show) { if (typing.parentNode !== list || list.lastElementChild !== typing) list.appendChild(typing); }
       else if (typing.parentNode) typing.remove();
@@ -2029,6 +2481,11 @@
       queue = [];
       queued = [];
       sendNowItem = null;
+      clearInterval(holdTimer);
+      hold = null;
+      holdTries = 0;
+      lastSent = null;
+      paintHold();
       modelPrompt = false;
       state = emptyThread();
       nodes.clear();
@@ -2069,19 +2526,23 @@
       pauseQueue() { queuePaused = true; },
       rememberScroll() { if (!restoreScrollPending && scroller.clientHeight > 0) { lastScrollTop = scroller.scrollTop; pinned = nearBottom(); } },
       captureUi() {
-        return { draft: input.value, pendingText, histIdx, histDraft, editingKey, images: pendingImages.slice(), queued: queued.slice(), scrollTop: scroller.clientHeight > 0 ? scroller.scrollTop : lastScrollTop, pinned: scroller.clientHeight > 0 ? nearBottom() : pinned };
+        return { draft: input.value, pendingText, histIdx, histDraft, editingKey, images: pendingImages.slice(), queued: queued.slice(), hold: hold && { ...hold }, scrollTop: scroller.clientHeight > 0 ? scroller.scrollTop : lastScrollTop, pinned: scroller.clientHeight > 0 ? nearBottom() : pinned };
       },
-      restoreUi(saved) {
+      // live: the pane was in use throughout, so its own field is the newer one.
+      restoreUi(saved, { live = false } = {}) {
         if (!saved) return;
-        setInputValue(saved.draft || '');
-        pendingText = str(saved.pendingText) + pendingText;
-        histIdx = Number.isInteger(saved.histIdx) ? saved.histIdx : -1;
-        histDraft = str(saved.histDraft);
+        if (!live) {
+          setInputValue(saved.draft || '');
+          pendingText = str(saved.pendingText) + pendingText;
+          pendingImages = Array.isArray(saved.images) ? saved.images.slice() : [];
+          histIdx = Number.isInteger(saved.histIdx) ? saved.histIdx : -1;
+          histDraft = str(saved.histDraft);
+        }
         editingKey = state.items.some((it) => it.kind === 'user' && it.key === saved.editingKey) ? saved.editingKey : null;
         editNote.hidden = !editingKey;
-        pendingImages = Array.isArray(saved.images) ? saved.images.slice() : [];
-        queued = Array.isArray(saved.queued) ? saved.queued.slice() : [];
-        paintAttachments(); paintQueue(); syncComposer();
+        queued = (Array.isArray(saved.queued) ? saved.queued : []).concat(queued);
+        hold = saved.hold && typeof saved.hold === 'object' ? { until: Number(saved.hold.until) || 0, failed: saved.hold.failed || null } : null;
+        paintAttachments(); watchHold(); syncComposer();
         queuePaused = false;
         setTimeout(flushQueue, 0);
         pinned = saved.pinned !== false;
@@ -2102,6 +2563,7 @@
       setStarting(on) { starting = !!on; syncComposer(); paintQueue(); },
       setExited(on) {
         exited = !!on;
+        if (exited && hold) { queueFailed(); clearInterval(holdTimer); hold = null; paintHold(); }
         if (exited && queued.length) {
           // Nobody will take them now; back into the field, in order.
           const back = queued.map((q) => q.text).filter(Boolean).join('\n');
@@ -2134,6 +2596,16 @@
       reset,
       replay,
       send(text) { return doSend(text); },
+      // Something from the browser joins the message being written, or goes out with
+      // words of its own. item: { label, details, mimeType?, data?, dataUrl?, thumb?, kind? }
+      attach(item, text) {
+        if (!item || !item.label) return;
+        pendingImages.push(item);
+        if (text) setInputValue([input.value.trimEnd(), text].filter(Boolean).join('\n'));
+        paintAttachments(); syncComposer(); input.focus();
+      },
+      sendWith(text, item) { return doSend(text, [item]); },
+      openFind() { if (!destroyed) find.open(); },
       openModelMenu() { if (!destroyed && !exited) openModelMenu(); },
       // Puts text at the caret, the way a file attach drops a path into a
       // terminal prompt without submitting it.
@@ -2162,8 +2634,13 @@
         queued = [];
         sendNowItem = null;
         nodes.clear();
+        jobs.destroy();
+        clearInterval(holdTimer);
+        clearTimeout(findTimer);
+        window.HuskFind.mark(tabId, [], []);
         closeAc();
         try { document.removeEventListener('click', onDocClick); } catch (_) {}
+        window.removeEventListener('resize', closeModelMenu);
         try { if (resizeObserver) resizeObserver.disconnect(); } catch (_) {}
         resizeObserver = null;
         try { pane.remove(); } catch (_) {}
