@@ -454,6 +454,7 @@ test('after a website was read, what it names on this computer is left alone, an
     await canvas.locator('.pv-screen').click({ position: { x: search.x + 20, y: search.y + search.height / 2 } });
     await win.keyboard.type('tea');
     await say('shop.example is yours again');
+    await expect(canvas.locator('.pv-agent.is-held')).toBeHidden();
     const order = a.use('act', { action: 'click', target: numberOf(seen.text, 'Place order') });
     await expect(card().locator('.chat-site-says q')).toHaveText('Place order');
     await card().getByRole('button', { name: 'Not now' }).click();

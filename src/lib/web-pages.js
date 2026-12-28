@@ -131,7 +131,7 @@ function createWebPages({ box, emit, confirm = async () => false, color, stub = 
   function create(key) {
     const p = {
       key, phase: 'starting', child: null, calls: new Map(), lastCall: 0, url: '', at: '', title: '', errors: [], failed: [], moves: 0, turn: Promise.resolve(),
-      held: '', typedAt: 0, careful: false, secret: false, checking: false, asked: false, opening: false, went: 0, deaf: false, watched: false, usedAt: now(), size: { width: 1100, height: 750, scale: 1 }, killed: Promise.resolve(),
+      held: '', typedAt: 0, backAt: 0, careful: false, secret: false, checking: false, asked: false, opening: false, went: 0, deaf: false, watched: false, usedAt: now(), size: { width: 1100, height: 750, scale: 1 }, killed: Promise.resolve(),
     };
     p.run = box.make(CHROME_ARGS);
     p.live = new Promise((resolve, reject) => { p.up = () => { p.phase = 'live'; clearTimeout(p.limit); resolve(); }; p.down = reject; });
@@ -206,7 +206,7 @@ function createWebPages({ box, emit, confirm = async () => false, color, stub = 
         if (!p.held) { p.held = 'typing'; emit(key, { type: 'held', on: true, typing: true }); }
         if (!p.secret && !p.checking) {
           p.checking = true;
-          call(p, 'run', { code: scripts.secret() }).then((yes) => { if (yes) p.secret = true; }, () => { p.secret = true; }).finally(() => { p.checking = false; });
+          call(p, 'run', { code: scripts.secret() }).then((yes) => { if (yes) p.secret = true; }, () => { p.secret = true; }).finally(() => { p.checking = false; if (p.backAt) { const { backAt } = p; p.backAt = 0; this.handBack(key, backAt); } });
         }
       }
       tellChild(p, { op: 'input', event });
@@ -214,8 +214,13 @@ function createWebPages({ box, emit, confirm = async () => false, color, stub = 
     hold(key, on) { const p = pages.get(key); if (p) { p.held = on ? 'user' : ''; if (!on) p.secret = false; emit(key, { type: 'held', on: !!on }); } },
     // A message to the agent hands back a page that was only typed on, never one
     // the user paused or typed something private on. at is when it was written:
-    // one that waited in line says nothing of what was typed since.
-    handBack(key, at = now()) { const p = pages.get(key); if (p && p.held === 'typing' && at >= p.typedAt && !p.secret && !p.checking) this.hold(key, false); },
+    // one that waited in line says nothing of what was typed since. One that comes
+    // while the page is still being checked for a password counts after that.
+    handBack(key, at = now()) {
+      const p = pages.get(key);
+      if (!p || p.held !== 'typing' || at < p.typedAt || p.secret) return;
+      if (p.checking) p.backAt = at; else this.hold(key, false);
+    },
     held: (key) => (pages.get(key) || {}).held || '',
     size(key, { width, height, scale }) {
       const p = pages.get(key);
