@@ -10,12 +10,19 @@
 //   codex    app-server      JSON-RPC on stdio (see codex-app-server.js)
 
 const { agentBaseName } = require('./agent-oneshot');
+const { cleanClis } = require('./custom-clis');
 
 const ACP_ARGS = {
   copilot: ['--acp'],
   gemini: ['--acp'],
   'kiro-cli': ['acp'],
 };
+
+// CLIs the user added: base name -> { transport, args }. A CLI Husk knows keeps its own.
+let custom = new Map();
+function setCustomClis(list) {
+  custom = new Map(cleanClis(list).map((c) => [agentBaseName(c.command), c]));
+}
 
 // transportFor returns 'acp', 'claude', 'codex', or null when the CLI has no headless
 // protocol Husk can drive. The command may carry the user's own flags.
@@ -28,14 +35,16 @@ function transportFor(agentCommand) {
   if (base === 'claude' || /^claude[-_]/.test(base)) return 'claude';
   if (Object.prototype.hasOwnProperty.call(ACP_ARGS, base)) return 'acp';
   if (base === 'codex') return 'codex';
-  return null;
+  return custom.get(base)?.transport || null;
 }
 
 // acpArgs returns the argv that puts the CLI into ACP server mode, or null
 // when it has none.
 function acpArgs(agentCommand) {
   const base = agentBaseName(agentCommand);
-  return Object.prototype.hasOwnProperty.call(ACP_ARGS, base) ? ACP_ARGS[base].slice() : null;
+  if (Object.prototype.hasOwnProperty.call(ACP_ARGS, base)) return ACP_ARGS[base].slice();
+  const own = custom.get(base);
+  return own && own.transport === 'acp' ? own.args.slice() : null;
 }
 
 // userFlags returns the flags the user typed after the program name, minus
@@ -97,4 +106,4 @@ function untestedVersion(agentCommand, version) {
   return { cli: key, version: v[0], feature: row.feature, min: row.min, max: row.max };
 }
 
-module.exports = { transportFor, acpArgs, userFlags, commandSessionId, SESSION_ID, TESTED, untestedVersion };
+module.exports = { setCustomClis, transportFor, acpArgs, userFlags, commandSessionId, SESSION_ID, TESTED, untestedVersion };

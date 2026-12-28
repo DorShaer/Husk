@@ -32,6 +32,7 @@ const { createFileFactsCache } = require('./lib/session-cache');
 const { activityFromEvents, peekFromEvents, peekFromTranscript, pulseFromTranscript } = require('./lib/session-peek');
 const { sessionTargets } = require('./lib/session-delete');
 const { spellingMenu } = require('./lib/spelling-menu');
+const CustomClis = require('./lib/custom-clis');
 const { opensAsDocument, namedAsPicture } = require('./lib/open-file');
 const { resolveInside, isInside, realParentInside, realPathInside, isRemotePath } = require('./lib/path-confine');
 const { openCommand: bgOpenCommand, controlArgs: bgControlArgs, controlFailure: bgControlFailure } = require('./lib/bg-agent-open');
@@ -45,7 +46,7 @@ const { applyMechanical, createStreamFilter } = require('./lib/rule-lint');
 const { deepFirstUserMessage } = require('./lib/session-head');
 const { claudeTranscripts, drain: drainSessions, drainPaced: drainSessionsPaced, realPath: realSessionPath } = require('./lib/session-scan');
 const { createChatSessionRegistry } = require('./lib/chat-session-registry');
-const { transportFor: chatTransportFor, commandSessionId: chatCommandSessionId, untestedVersion } = require('./lib/chat-transport');
+const { setCustomClis, transportFor: chatTransportFor, commandSessionId: chatCommandSessionId, untestedVersion } = require('./lib/chat-transport');
 const { claudeTranscriptToEvents, transcriptToEvents } = require('./lib/transcript-replay');
 const { createTranscriptStore, transcriptId, pruneDir, writePrivate } = require('./lib/chat-transcript-store');
 const { buildHandoff } = require('./lib/handoff');
@@ -410,6 +411,8 @@ const DEFAULT_CONFIG = {
   uiZoom: null,
   // CLI commands the user chose not to see: left out of menus and session lists.
   hiddenClis: [],
+  // CLIs the user added: { command, label, transport, args }.
+  customClis: [],
   // What an agent that wants the browser may do: 'auto' opens it, 'ask' asks the
   // user first, 'never' leaves agents without it.
   browserOpen: 'auto',
@@ -483,6 +486,7 @@ function saveConfig(cfg) {
 }
 
 let config = loadConfig();
+setCustomClis(config.customClis);
 config.background = bgImage.sanitizeBackground(config.background);
 const installHandlers = new Map();
 let installFoundation;
@@ -1886,6 +1890,8 @@ const pendingHandoffs = new Map();
 
 function agentLabel(command) {
   const base = agentBaseName(command);
+  const own = CustomClis.cleanClis(config.customClis).find((c) => c.command === String(command || '').trim().split(/\s+/)[0] || (agentBaseName(c.command) === base && !KNOWN_AGENTS.some((a) => a.command === base)));
+  if (own) return own.label;
   const family = (base === 'claude' || /^claude[-_]/.test(base)) ? 'claude' : base;
   const def = KNOWN_AGENTS.find((a) => a.command === family);
   return def ? def.label : base;
@@ -5262,7 +5268,7 @@ ipcMain.handle('config:get', () => {
 });
 ipcMain.handle('config:recovery', () => configRecovery);
 // Config keys the renderer may not write.
-const CONFIG_KEYS_MAIN_OWNS = new Set(['statuslineTrust', 'background', 'scannerPath', 'trustedPublishers', 'usedModels', 'browserOwner']);
+const CONFIG_KEYS_MAIN_OWNS = new Set(['statuslineTrust', 'background', 'scannerPath', 'trustedPublishers', 'usedModels', 'browserOwner', 'customClis']);
 // The config as the window sees it: without the key web pages open with.
 function shownConfig() {
   const shown = { ...config };
@@ -5343,6 +5349,9 @@ function extraAgentBinDirs() {
 
 // Absolute path of a command on PATH, or null.
 function resolveOnPath(binName) {
+  if (path.isAbsolute(String(binName))) {
+    try { const st = fs.statSync(binName); return st.isFile() && (process.platform === 'win32' || (st.mode & 0o111)) ? binName : null; } catch (_) { return null; }
+  }
   const isWin = process.platform === 'win32';
   // Union of the inherited PATH, the login-shell PATH (nvm/pyenv), and the known
   // user-install dirs, deduped in order.
@@ -5393,6 +5402,8 @@ ipcMain.handle('agents:authCommand', (_e, { command, verb } = {}) => {
 
 ipcMain.handle('agents:detect', async () => {
   await loginShellPathReady;
+  const own = CustomClis.cleanClis(config.customClis);
+  const ownVersions = await Promise.all(own.map((c) => (isOnPath(c.command) ? agentVersionAsync(c.command) : '')));
   const versions = await Promise.all(KNOWN_AGENTS.map((a) => (isOnPath(a.command) ? agentVersionAsync(a.command) : '')));
   // Probe the install tools too so the renderer can decide between Install
   // and 'Open install page'. npm and pipx are the most likely available.
@@ -5413,10 +5424,50 @@ ipcMain.handle('agents:detect', async () => {
       installCommand: a.install ? `${a.install.tool} ${a.install.args.join(' ')}` : '',
       installable: a.install ? !!tools[a.install.tool] : false,
       available: isOnPath(a.command),
-    })),
+    })).concat(own.map((c, i) => ({
+      version: ownVersions[i], id: `custom:${c.command}`, label: c.label, command: c.command, custom: true, chat: !!chatTransportFor(c.command),
+      docs: '', installer: null, installCommand: '', installable: false, available: isOnPath(c.command),
+    }))),
     tools,
     platform: process.platform,
   };
+});
+
+// Adds a CLI: finds the program, asks it how it can be talked to, and saves that.
+ipcMain.handle('clis:add', async (_e, { command: typed, label } = {}) => {
+  const checked = CustomClis.checkCommand(typed);
+  if (!checked.ok) return checked;
+  const { command } = checked;
+  const have = CustomClis.cleanClis(config.customClis);
+  if (KNOWN_AGENTS.some((a) => a.command === command)) return { ok: false, error: `Husk already knows ${agentLabel(command)}. It shows up here once it is installed.` };
+  // Chats are kept by program name, so two of one name would mix. Copies of a CLI Husk knows share its sessions anyway.
+  const same = (c) => c.command === command || (agentBaseName(c.command) === agentBaseName(command) && !KNOWN_AGENTS.some((a) => a.command === agentBaseName(command)));
+  if (have.some(same)) return { ok: false, error: `${command} is already added.` };
+  if (have.length >= CustomClis.MAX) return { ok: false, error: 'Remove a CLI first; that is as many as Husk keeps.' };
+  await loginShellPathReady;
+  const env = buildAgentEnv(command);
+  const exe = isOnPath(command) ? resolveAgentExe(resolveOnPath(command), env.PATH) : '';
+  if (!exe) return { ok: false, error: `Husk cannot find ${command}. Use a program on your PATH, or its full path.` };
+  const known = chatTransportFor(command);
+  let found = { transport: known, args: [] };
+  if (!known) {
+    const version = await execFileAsync(exe, ['--version'], { env, timeout: 4000, windowsHide: true }).then((r) => r.stdout, () => '');
+    found = await CustomClis.findTransport({ spawn, exe, env, cwd: os.tmpdir(), version });
+  }
+  const entry = { command, label: CustomClis.checkName(label, command), ...found };
+  config = { ...config, customClis: [...CustomClis.cleanClis(config.customClis).filter((c) => c.command !== command), entry],
+    ...(Array.isArray(config.connectedClis) ? { connectedClis: [...new Set([...config.connectedClis, command])] } : {}) };
+  saveConfig(config);
+  setCustomClis(config.customClis);
+  return { ok: true, chat: !!chatTransportFor(command), label: entry.label, config: shownConfig() };
+});
+ipcMain.handle('clis:remove', (_e, { command } = {}) => {
+  const without = (list) => (Array.isArray(list) ? list.filter((c) => c !== command) : list);
+  config = { ...config, customClis: CustomClis.cleanClis(config.customClis).filter((c) => c.command !== command), connectedClis: without(config.connectedClis), hiddenClis: without(config.hiddenClis),
+    ...(config.agentCommand === command ? { agentCommand: 'claude' } : {}) };
+  saveConfig(config);
+  setCustomClis(config.customClis);
+  return { ok: true, config: shownConfig() };
 });
 
 // Run the install command for a known agent and stream progress lines back to
