@@ -9,7 +9,7 @@
 function guarded(el) { return el.type === 'password' || /one-time-code|password|cc-/.test(el.autocomplete || ''); }
 
 // Whether an element holds fields of its own that cannot be looked into.
-function opaque(el) { return el.tagName === 'IFRAME' || el.tagName.includes('-'); }
+function opaque(el) { return /^(?:i?frame|fencedframe|object|embed)$|-/i.test(el.tagName); }
 // What has the keyboard, as deep as can be seen.
 function active() {
   let el = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement').get.call(document);
