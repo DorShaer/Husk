@@ -30,6 +30,8 @@ test.beforeEach(async () => {
   fs.writeFileSync(path.join(homeDir, '.config', 'husk', 'config.json'), JSON.stringify({
     firstRunDone: true, skipWelcome: true, agentCommand: 'claude', agentCwd: project, usedModels: { claude: ['claude-opus-5-6'] },
   }));
+  // A second CLI, for the menu that switches to another.
+  fs.writeFileSync(path.join(bin, 'gemini'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${FIXTURE}" "$@"\n`, { mode: 0o755 });
   app = await electron.launch({
     args: [path.join(REPO_ROOT, 'src', 'main.js'), '--no-sandbox'],
