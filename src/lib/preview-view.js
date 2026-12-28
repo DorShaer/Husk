@@ -42,7 +42,8 @@ function createPreviewViews({ WebContentsView, getWindow, emit, paused = () => f
     if (await alive(entry, 1200) || wc.isDestroyed()) return false;
     entry.ending = true;
     const gone = new Promise((resolve) => { wc.once('render-process-gone', resolve); });
-    wc.forcefullyCrashRenderer();
+    // Killed, since a crash can take long to write its dump.
+    try { process.kill(wc.getOSProcessId(), 'SIGKILL'); } catch (_) { wc.forcefullyCrashRenderer(); }
     await Promise.race([gone, wait(15000)]);
     return true;
   }
