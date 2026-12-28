@@ -246,6 +246,17 @@ test('with many chats the new chat button and the open tab stay in reach', async
 test('scrolled up, the way back to the latest message is offered', async () => {
   for (let i = 0; i < 12; i++) { await say(`message ${i}`); await expect(pane.locator('.chat-item-text')).toHaveCount(i + 1); }
   await expect(pane.locator('.chat-jump')).toBeHidden();
+  await expect(pane.locator('.chat-seek')).toBeHidden();
+  await pane.locator('.chat-thread').evaluate((n) => { n.scrollTop = 0; });
+  // So is finding something said before, with its key.
+  await expect(pane.locator('.chat-seek')).toHaveText(process.platform === 'darwin' ? /⌘F/ : /Ctrl F/);
+  await pane.locator('.chat-seek').click();
+  await expect(pane.locator('.find-bar input')).toBeFocused();
+  await win.keyboard.press('Escape');
+  await pane.getByRole('button', { name: 'Chat actions' }).click();
+  await win.getByRole('menuitem', { name: 'Find in this chat' }).click();
+  await expect(pane.locator('.find-bar input')).toBeFocused();
+  await win.keyboard.press('Escape');
   await pane.locator('.chat-thread').evaluate((n) => { n.scrollTop = 0; });
   await pane.locator('.chat-jump').click();
   await expect(pane.locator('.chat-jump')).toBeHidden();

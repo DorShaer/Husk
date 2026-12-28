@@ -734,7 +734,8 @@ function appMenuTemplate() {
     // itself, and text fields handle them natively.
     { label: 'Edit', submenu: [
       { role: 'undo', registerAccelerator: false }, { role: 'redo', registerAccelerator: false }, { type: 'separator' },
-      { role: 'cut', registerAccelerator: false }, { role: 'copy' }, { role: 'paste', registerAccelerator: false }, { role: 'selectAll' },
+      { role: 'cut', registerAccelerator: false }, { role: 'copy' }, { role: 'paste', registerAccelerator: false }, { role: 'selectAll' }, { type: 'separator' },
+      { label: 'Find in chat or terminal', accelerator: process.platform === 'darwin' ? 'Cmd+F' : 'Ctrl+Shift+F', registerAccelerator: false, click: () => sendMenuCommand('find') },
     ] },
     { label: 'View', submenu: [
       // The renderer saves the route first, so the reload comes back to the same place.
@@ -11588,6 +11589,22 @@ ipcMain.handle('fs:open', (_e, p) => { if (!p) return false; shell.openPath(p); 
 
 // Opens a file a chat wrote in the desktop's own app for it. A file outside the
 // chat's folder, or one the desktop would run, is shown in its folder instead.
+// A picture a chat's tool call names, decoded for the thread.
+ipcMain.handle('chat:image', (_e, { tabId, path: name } = {}) => {
+  const run = imageTail.then(async () => {
+    const chat = chatRuntime.info(tabId);
+    if (!chat || !chat.cwd || typeof name !== 'string' || !name || name.includes('\0')) return { ok: false };
+    try {
+      const source = bgImage.readRegularFile(path.resolve(chat.cwd, name), bgImage.MAX_BYTES);
+      const { mime } = imagePreview.inspect(source);
+      return { ok: true, pixels: imagePreview.pixels(await imageHelper(`decodePixels(${helperArgs(source, mime, imagePreview.MAX_SIDE)})`)) };
+    } catch (_) { return { ok: false }; }
+  });
+  imageTail = run.catch(() => {});
+  return run;
+});
+function isPicture(file) { try { imagePreview.inspect(bgImage.readRegularFile(file, bgImage.MAX_BYTES)); return true; } catch (_) { return false; } }
+
 ipcMain.handle('fs:openFromChat', async (_e, { tabId, path: name, fromRepo } = {}) => {
   const chat = chatRuntime.info(tabId);
   if (!chat || !chat.cwd || typeof name !== 'string' || !name || name.includes('\0')) return { ok: false, error: 'This chat is not running.' };
@@ -11596,7 +11613,7 @@ ipcMain.handle('fs:openFromChat', async (_e, { tabId, path: name, fromRepo } = {
   const file = path.resolve(base, name);
   let stat;
   try { stat = fs.statSync(file); } catch (_) { return { ok: false, error: 'That file is no longer there.' }; }
-  if (!stat.isFile() || !realPathInside(file, base) || !opensAsDocument(fs.realpathSync(file), stat)) {
+  if (!stat.isFile() || !(realPathInside(file, base) || isPicture(file)) || !opensAsDocument(fs.realpathSync(file), stat)) {
     shell.showItemInFolder(file);
     return { ok: true, revealed: true };
   }

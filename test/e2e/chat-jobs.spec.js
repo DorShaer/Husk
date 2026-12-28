@@ -239,3 +239,28 @@ test('the keyboard reaches all of it, and Escape puts it away', async () => {
   await expect(strip).toBeHidden();
   await expect(pane.locator('.chat-input')).toBeFocused();
 });
+
+test('a picture the agent looks at shows in the thread, large on a click, and can be opened', async () => {
+  const picture = path.join(homeDir, 'elsewhere.png');
+  fs.copyFileSync(path.join(REPO_ROOT, 'docs', 'images', 'husk-projects.png'), picture);
+  const read = (id, file) => say(
+    { type: 'assistant', message: { model: 'claude-test', content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: file } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: '' } }] }] } },
+  );
+  read('r1', picture);
+  const shown = pane.locator('.chat-tool-picture img');
+  await expect(shown).toBeVisible();
+  expect(await shown.evaluate((n) => n.naturalWidth)).toBe(520);
+  await expect(pane.locator('.chat-tool', { hasText: 'elsewhere.png' }).locator('.chat-file-open')).toHaveAttribute('title', `Open ${picture}`);
+  await shown.click();
+  const large = win.locator('.chat-lightbox.is-open img');
+  await expect(large).toBeVisible();
+  await expect.poll(() => large.evaluate((n) => n.naturalWidth)).toBe(1600);
+  await win.keyboard.press('Escape');
+  await expect(large).toBeHidden();
+  // One that is gone, or is no picture, leaves the line as it is.
+  fs.writeFileSync(path.join(homeDir, 'not.png'), 'words');
+  read('r2', path.join(homeDir, 'not.png'));
+  await expect(pane.locator('.chat-tool', { hasText: 'not.png' })).toBeVisible();
+  await expect(pane.locator('.chat-tool-picture')).toHaveCount(1);
+});

@@ -876,7 +876,7 @@ const WHATS_NEW = {
       },
       {
         title: 'Keep going without watching',
-        body: 'When a plan limit is reached, your message waits and goes out once the limit resets. Set the effort of a model from the message box, find text in a chat with <strong>Ctrl/Cmd + F</strong>, and choose in Preferences which CLIs Husk shows. With a panel open, the sidebars fold away and slide over when you need them.',
+        body: 'When a plan limit is reached, your message waits and goes out once the limit resets. Set the effort of a model from the message box, find text in a chat with <strong>Ctrl/Cmd + F</strong>, and choose in Preferences which CLIs Husk shows. Pictures the agent looks at now show in the thread. With a panel open, the sidebars fold away and slide over when you need them.',
       },
     ],
   },
@@ -1521,7 +1521,7 @@ function previewAppearance(patch) {
     syncRailToggleTitle();
     setTimeout(fitNow, 120);
   }
-  // A preview that lands back on every saved value is not pending anymore.
+  // A preview that lands back on every saved value leaves nothing to save.
   const saved = appearanceSnapshot();
   if (Object.keys(pendingAppearance).every((k) => pendingAppearance[k] === saved[k])) {
     pendingAppearance = null;
@@ -1972,6 +1972,7 @@ function contextMenu(anchor, entries, { width = 320, below = false } = {}) {
     button.setAttribute('role', 'menuitem');
     if (entry.current) button.setAttribute('aria-current', 'true');
     if (entry.sub) button.append(csEl('span', 'cs-menu-sub', entry.sub));
+    if (entry.keys) button.append(csEl('span', 'cs-menu-keys', entry.keys));
     button.addEventListener('click', (ev) => { ev.stopPropagation(); close(); Promise.resolve(entry.current ? null : entry.run()).catch((err) => toast(err.message, 'error')); });
     menu.append(button);
   }
@@ -2060,7 +2061,7 @@ window.huskChatActions = (tabId, anchor) => {
   const tab = TABS.get(tabId);
   if (!tab) return;
   const identity = chatIdentity(tab);
-  contextMenu(anchor, [...chatCopyActions(identity),
+  contextMenu(anchor, [{ label: 'Find in this chat', keys: isMac ? '\u2318F' : 'Ctrl F', run: () => openFind(tab) }, ...chatCopyActions(identity),
     ...(tab.isShell || !identity.id ? [] : [{ label: 'Delete chat', danger: true, run: () => deleteChat(identity, displayTitle(tab)) }])]);
 };
 // Deletes a chat from the Chat page: stops it wherever it is open, then
@@ -3314,7 +3315,7 @@ function makeRoomForAnswer(tab) {
   // Side by side while both have room; else the panel takes the whole stage.
   const stage = document.querySelector('.chat-stage');
   new ResizeObserver(() => stage.classList.toggle('is-narrow', stage.clientWidth > 0 && stage.clientWidth < 640)).observe(stage);
-  if (btn) btn.addEventListener('click', () => show(window.ChatCanvas.tab() === 'preview' ? 'changes' : undefined, window.ChatCanvas.isOpen() && window.ChatCanvas.tab() !== 'preview'));
+  if (btn) btn.addEventListener('click', () => show(undefined, window.ChatCanvas.isOpen() && window.ChatCanvas.tab() !== 'preview'));
   $('#btn-preview')?.addEventListener('click', () => show('preview', window.ChatCanvas.tab() === 'preview'));
   window.HuskPreview.configure({
     tab: () => activeTabId,
@@ -3337,6 +3338,7 @@ function makeRoomForAnswer(tab) {
     working: (id) => !!TABS.get(id)?.chatRunning,
     menu: contextMenu,
     settings: () => openPrefs('browser'),
+    close: () => window.ChatCanvas.shut(),
     mark: ({ open, busy }) => { const b = $('#btn-preview'); if (b) { b.classList.toggle('has-page', open); b.classList.toggle('is-busy', busy); } },
     toast: (text) => toast(text, 'info'),
     mode: () => cfg?.browserOpen || 'auto',
@@ -16542,7 +16544,7 @@ async function refreshRecentList() {
 // Presentation pass over the freshly painted Recent list: a just-active
 // session that has no real name yet breathes thinking dots, and the first
 // paint of its earned name types in. Older unnamed sessions keep their
-// placeholder text (nothing is brewing for them anymore).
+// placeholder text.
 const railTitleSeen = new Map(); // session id -> last title painted
 const RAIL_NAMING_WINDOW_MS = 3 * 60 * 1000;
 function animateRecentTitles(wrap, sessions) {
@@ -17855,6 +17857,7 @@ if (window.husk.ui && typeof window.husk.ui.onMenuCommand === 'function') {
     if (cmd === 'page') setPage(arg);
     else if (cmd === 'help') window.HuskHelp.open(arg);
     else if (cmd === 'new-chat') { setPage('chat'); openNewChatTab(); }
+    else if (cmd === 'find') { const tab = TABS.get(activeTabId); if (tab && currentPage === 'chat') openFind(tab); }
     else if (cmd === 'new-terminal') openTerminalTab();
     else if (cmd === 'open-folder') {
       let picked = null;
@@ -21100,8 +21103,9 @@ document.addEventListener('keydown', (e) => {
   if (!tab || (tab.mode !== 'chat' && !isMac && !e.shiftKey)) return;
   e.preventDefault();
   e.stopPropagation();
-  if (tab.mode === 'chat' && tab.chat) tab.chat.openFind(); else terminalFind(tab).open();
+  openFind(tab);
 }, true);
+function openFind(tab) { if (tab.mode === 'chat' && tab.chat) tab.chat.openFind(); else terminalFind(tab).open(); }
 
 // Find over a terminal's scrollback, showing each match as the selection.
 function terminalFind(tab) {

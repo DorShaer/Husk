@@ -213,6 +213,21 @@ test('pointing at something sends a picture, its name and the words, and keeps t
   expect(await pane.locator('.chat-thread').innerText()).not.toMatch(/marked|page marks|h1|element/i);
 });
 
+test('the browser has the panel to itself, and Changes keeps its own tabs and the one last open', async () => {
+  await win.locator('#btn-preview').click();
+  await expect(canvas.locator('.pv-bar')).toBeVisible();
+  await expect(canvas.locator('.cc-tab')).toHaveCount(0);
+  await win.locator('#btn-canvas').click();
+  await expect(canvas.locator('.cc-tab')).toHaveText([/^Changes/, 'Pull request', /^Checks/]);
+  await canvas.locator('.cc-tab', { hasText: 'Pull request' }).click();
+  await win.locator('#btn-preview').click();
+  await expect(win.locator('#btn-preview')).toHaveAttribute('aria-pressed', 'true');
+  await canvas.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(canvas).toBeHidden();
+  await win.locator('#btn-canvas').click();
+  await expect(canvas.locator('.cc-tab.is-on')).toHaveText('Pull request');
+});
+
 test('something pointed at can join the message being written, and leave it again', async () => {
   await say(`see ${base}/`);
   await expect.poll(shown).toEqual([`${base}/`]);

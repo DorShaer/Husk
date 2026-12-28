@@ -7,7 +7,8 @@
 // the same here as it does there. Explain sends a prompt to the chat; repository
 // editing stays on Source. Initialize Git explicitly confirms the folder first.
 
-const TABS = [['changes', 'Changes'], ['preview', 'Browser'], ['pr', 'Pull request'], ['checks', 'Checks']];
+const PAGE = 'preview'; // the browser, which has the panel to itself
+const TABS = [['changes', 'Changes'], ['pr', 'Pull request'], ['checks', 'Checks']];
 const MAX_DIFF_LINES = 1500;
 const PR_POLL_MS = 60000;
 const COMMITS_FIRST = 15;
@@ -18,6 +19,7 @@ const hooks = { root: () => '', since: () => Infinity, send: () => false, goto: 
 const st = {
   open: false,
   tab: 'changes',
+  work: 'changes', // the tab last open of those about the chat's work
   root: '',
   branch: '',
   isRepo: true,
@@ -291,7 +293,13 @@ function paint() {
   root.hidden = !st.open;
   if (!st.open) return;
   root.replaceChildren();
+  if (st.tab !== PAGE) paintTabs(root);
+  root.appendChild(h('div', 'cc-body'));
+  root.appendChild(h('div', 'cc-foot'));
+  paintBody();
+}
 
+function paintTabs(root) {
   const tabs = h('div', 'cc-tabs');
   tabs.setAttribute('role', 'tablist');
   const failing = st.pr && st.pr.checks ? st.pr.checks.failed : 0;
@@ -306,15 +314,11 @@ function paint() {
   }
   tabs.appendChild(h('span', 'cc-grow'));
   const mark = (name, title, run) => { const b = button('cc-icon-btn', '', run, title); b.setAttribute('aria-label', title); b.appendChild(window.HuskBrowserIcons(name, 16)); return b; };
-  if (st.tab !== 'preview') tabs.appendChild(mark('reload', 'Read again', () => refresh()));
+  tabs.appendChild(mark('reload', 'Read again', () => refresh()));
   const x = mark('close', 'Close', () => shut());
   x.id = 'cc-close';
   tabs.appendChild(x);
   root.appendChild(tabs);
-
-  root.appendChild(h('div', 'cc-body'));
-  root.appendChild(h('div', 'cc-foot'));
-  paintBody();
 }
 
 function paintBody() {
@@ -327,7 +331,7 @@ function paintBody() {
   foot.replaceChildren();
   body.classList.remove('is-preview');
   if (st.tab === 'changes') paintChanges(body, foot);
-  else if (st.tab === 'preview') window.HuskPreview.paint(body);
+  else if (st.tab === PAGE) window.HuskPreview.paint(body);
   else if (st.tab === 'pr') paintPr(body, foot);
   else paintChecks(body, foot);
 }
@@ -576,7 +580,7 @@ function send(text) {
 
 function setTab(id) {
   if (!TABS.some((t) => t[0] === id)) return;
-  st.tab = id;
+  st.tab = st.work = id;
   paint();
   try { hooks.onToggle(true); } catch (_) {}
   load();
@@ -584,7 +588,7 @@ function setTab(id) {
 
 function load() {
   if (st.tab === 'changes') loadChanges();
-  else if (st.tab === 'preview') paintBody();
+  else if (st.tab === PAGE) paintBody();
   else loadPr();
 }
 
@@ -603,14 +607,14 @@ function refresh() {
 
 function open(req) {
   const r = req || {};
-  const was = st.open;
   st.open = true;
-  if (r.tab && TABS.some((t) => t[0] === r.tab)) st.tab = r.tab;
+  if (r.tab === PAGE) st.tab = PAGE;
+  else st.tab = st.work = TABS.some((t) => t[0] === r.tab) ? r.tab : r.path ? 'changes' : st.work;
   if (r.path) { st.wanted = String(r.path); pick(st.wanted); }
   paint();
   refresh();
   schedule();
-  if (!was || r.tab) { try { hooks.onToggle(true); } catch (_) {} }
+  try { hooks.onToggle(true); } catch (_) {}
 }
 
 function close() {

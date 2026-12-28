@@ -284,6 +284,7 @@ contextBridge.exposeInMainWorld('husk', {
   },
   fs: {
     open: (p) => ipcRenderer.invoke('fs:open', p),
+    chatImage: (opts) => ipcRenderer.invoke('chat:image', opts || {}),
     openFromChat: (opts) => ipcRenderer.invoke('fs:openFromChat', opts || {}),
     dropFile: (payload) => ipcRenderer.invoke('fs:dropFile', payload),
     listDir: (dir, showHidden) => ipcRenderer.invoke('fs:listDir', { dir, showHidden }),

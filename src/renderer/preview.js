@@ -334,7 +334,9 @@ window.HuskPreview = (() => {
     const device = iconButton('pv-ib pv-device', 'phone', 'Phone width', on((_id, st) => { st.width = st.width === 'full' ? 'phone' : 'full'; sync(); }));
     const more = iconButton('pv-ib', 'more', 'More', on((id, st) => moreMenu(id, st)));
     more.setAttribute('aria-haspopup', 'menu');
-    bar.append(back, forward, reload, address, errs, point, device, more);
+    const close = iconButton('pv-ib', 'close', 'Close', () => hooks.close());
+    close.id = 'cc-close';
+    bar.append(back, forward, reload, address, errs, point, device, more, close);
 
     const notice = el('div', 'pv-notice');
     notice.setAttribute('role', 'alert');

@@ -1594,6 +1594,50 @@
       return b;
     }
 
+    // The picture a finished call read or made, or '' when it names none.
+    function picturePath(it) {
+      const inp = it.input && typeof it.input === 'object' ? it.input : {};
+      const path = str(inp.file_path || inp.path || (it.locations || [])[0]);
+      return it.status === 'done' && /\.(?:png|jpe?g|gif|webp)$/i.test(path) ? path : '';
+    }
+    const PICTURE_W = 520;
+    // The picture as a data address, no wider than wide.
+    async function readPicture(path, wide) {
+      const res = await window.husk.fs.chatImage({ tabId, path }).catch(() => null);
+      if (!res || !res.ok) return '';
+      const { width, height, data } = res.pixels;
+      const whole = document.createElement('canvas');
+      whole.width = width; whole.height = height;
+      whole.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, data.length), width, height), 0, 0);
+      if (width <= wide) return whole.toDataURL();
+      const small = document.createElement('canvas');
+      small.width = wide; small.height = Math.max(1, Math.round(height * wide / width));
+      small.getContext('2d').drawImage(whole, 0, 0, small.width, small.height);
+      return small.toDataURL();
+    }
+    // Read once it scrolls into view, so a long thread loads only what is looked at.
+    function pictureOf(path) {
+      const box = el('button', 'chat-tool-picture');
+      box.type = 'button';
+      box.title = 'See the whole picture';
+      box.setAttribute('aria-label', `See ${path.split(/[\\/]/).pop()}`);
+      box.addEventListener('click', async () => openImageLightbox(await readPicture(path, Infinity)));
+      const seen = new IntersectionObserver(async (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        seen.disconnect();
+        const src = await readPicture(path, PICTURE_W);
+        if (!src) { box.remove(); return; }
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = src;
+        await img.decode().catch(() => {});
+        box.replaceChildren(img);
+        if (pinned) toBottom();
+      }, { root: scroller });
+      seen.observe(box);
+      return box;
+    }
+
     // A tool call is one light line: a status glyph, a verb and what it ran.
     // Pressing the line opens it in place into a card that shows the call two
     // ways (Formatted or Raw) from either end (Input or Output).
@@ -1607,6 +1651,7 @@
       const glyph = el('span', 'chat-tool-glyph');
       const text = el('span', 'chat-tool-text');
       const verb = el('span', 'chat-tool-verb');
+      let shownPicture = '';
       const title = el('span', 'chat-tool-title');
       const detail = el('span', 'chat-tool-detail');
       text.appendChild(verb);
@@ -1769,7 +1814,13 @@
             glyph.replaceChildren(status === 'running' && !isWaiting ? el('span', 'chat-spin')
               : icon(isWaiting ? 'lock' : status === 'done' ? 'check' : status === 'stopped' ? 'stop' : 'cross'));
           }
-          const file = status === 'done' && typeof o.onOpenFile === 'function' ? writtenPath(it) : '';
+          const file = status === 'done' && typeof o.onOpenFile === 'function' ? writtenPath(it) || picturePath(it) : '';
+          const picture = picturePath(it);
+          if (picture !== shownPicture) {
+            shownPicture = picture;
+            item.querySelector('.chat-tool-picture')?.remove();
+            if (picture) item.appendChild(pictureOf(picture));
+          }
           const wanted = status === 'running' && !isWaiting ? 'stop' : file;
           if (wanted !== actsKey) {
             actsKey = wanted;
@@ -2180,13 +2231,21 @@
     const jumpLabel = el('span', '', 'Latest');
     jump.appendChild(jumpLabel);
     jump.addEventListener('click', () => { pinned = true; toBottom(); syncJump(); });
-    dock.appendChild(jump);
+    // Someone who scrolls up is often looking for something said before.
+    const seek = el('button', 'chat-seek', 'Find');
+    seek.type = 'button';
+    seek.appendChild(el('kbd', '', /mac/i.test(navigator.platform) ? '\u2318F' : 'Ctrl F'));
+    seek.addEventListener('click', () => find.open());
+    const upThread = el('div', 'chat-up');
+    upThread.append(jump, seek);
+    upThread.hidden = true;
+    dock.appendChild(upThread);
     let seenItems = 0;
     // Offered while the reader is up the thread, counting what arrived below.
     function syncJump() {
       const n = Array.isArray(state.items) ? state.items.length : 0;
       if (pinned) seenItems = n;
-      jump.hidden = pinned || scroller.clientHeight <= 0;
+      jump.hidden = upThread.hidden = pinned || scroller.clientHeight <= 0;
       const fresh = n - seenItems;
       jumpLabel.textContent = fresh > 0 ? `${fresh} new` : 'Latest';
     }
