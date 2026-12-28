@@ -353,6 +353,7 @@ function createWebPage({ tell, connect = openLine }) {
   const NAMED = { Enter: ['Enter', 13, '\r'], Tab: ['Tab', 9, ''], Escape: ['Escape', 27, ''], Backspace: ['Backspace', 8, ''], Space: ['Space', 32, ' ', ' '], ArrowLeft: ['ArrowLeft', 37, ''], ArrowUp: ['ArrowUp', 38, ''], ArrowRight: ['ArrowRight', 39, ''], ArrowDown: ['ArrowDown', 40, ''] };
 
   // A person's mouse and keyboard, as the panel saw them.
+  let entered = Promise.resolve(); // done once the page has all the input sent so far
   async function input(e) {
     if (!await still()) return;
     if (e.kind === 'move') {
@@ -385,7 +386,9 @@ function createWebPage({ tell, connect = openLine }) {
       return String((h.entries[h.currentIndex] || {}).url || '').slice(0, AT_MAX);
     },
     async settled() { for (let i = 0; loading && i < 80; i++) await wait(100); },
-    async run({ code }) {
+    // after waits for the input that came first.
+    async run({ code, after }) {
+      if (after) await entered;
       const value = await run(code);
       if (value !== undefined && JSON.stringify(value).length > VALUE_MAX) throw new Error('The page is too large to read.');
       return value;
@@ -438,7 +441,11 @@ function createWebPage({ tell, connect = openLine }) {
           if (!Object.prototype.hasOwnProperty.call(calls, msg.name)) throw new Error('Unknown call.');
           tell({ type: 'reply', id: msg.id, value: await calls[msg.name](msg.args || {}) });
         } catch (err) { tell({ type: 'reply', id: msg.id, error: line(err.message, 300) }); }
-      } else if (msg.op === 'input') await input(msg.event || {}).catch(() => {});
+      } else if (msg.op === 'input') {
+        const done = input(msg.event || {}).catch(() => {});
+        entered = Promise.all([entered, done]).then(() => {});
+        await done;
+      }
       else if (msg.op === 'reply') reply(msg);
       else if (msg.op === 'drawn') next();
       else if (msg.op === 'watch') { watching = !!msg.on; await cast(); }

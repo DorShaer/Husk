@@ -96,7 +96,14 @@ test('typing pauses the agent, a message hands back, and private typing waits fo
   assert.equal(s.pages.held('a'), 'typing');
   await soon();
   assert.equal(s.pages.held('a'), '');
-  s.children[0].answer = true;
+  // What is typed during a check is checked too, before the page goes back.
+  s.pages.input('a', { kind: 'key', down: true, key: 'a' });
+  s.pages.input('a', { kind: 'key', down: true, key: 'b' });
+  s.pages.handBack('a');
+  s.children[0].once('message', () => { s.children[0].answer = true; });
+  await soon();
+  assert.equal(s.pages.held('a'), 'typing');
+  s.pages.hold('a', false);
   s.pages.input('a', { kind: 'text', text: 'pasted' });
   await soon();
   s.pages.handBack('a');

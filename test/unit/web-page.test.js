@@ -198,6 +198,22 @@ test('input waits for a screenshot, in its order, and belongs to the page it was
   await w.end();
 });
 
+test('a check of what was typed runs after the typing, also when that waits for a screenshot', async () => {
+  const w = await scripted({ 'Page.captureScreenshot': () => null });
+  w.page.handle({ op: 'call', id: 1, name: 'picture', args: {} });
+  await soon();
+  w.page.handle({ op: 'input', event: { kind: 'key', down: true, key: 'a', code: 'KeyA', vk: 65 } });
+  w.page.handle({ op: 'call', id: 2, name: 'run', args: { code: 'CHECK', after: true } });
+  await soon();
+  const order = () => w.sent.filter((m) => m.method.startsWith('Input.') || JSON.stringify(m.params || {}).includes('CHECK')).map((m) => m.method);
+  assert.deepEqual(order(), []);
+  w.line().say({ id: w.sent.find((m) => m.method === 'Page.captureScreenshot').id, result: { data: jpeg(10, 10).toString('base64') } });
+  await soon();
+  assert.equal(order()[0], 'Input.dispatchKeyEvent');
+  assert.equal(order().length, 2);
+  await w.end();
+});
+
 test('the page is as large as its panel, and as sharp as a picture may be', async () => {
   const w = await scripted();
   const asked = async (size) => { await w.page.handle({ op: 'size', ...size }); const m = w.sent.filter((x) => x.method === 'Emulation.setDeviceMetricsOverride').pop().params; return [m.width, m.height, m.deviceScaleFactor]; };
