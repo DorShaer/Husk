@@ -35,7 +35,7 @@ function forkPage() {
 }
 
 // emit(key, event) reaches the panel; confirm(key, { label, action, url }) asks a person.
-function createWebPages({ box, emit, confirm = async () => false, color, stub = 0, start = forkPage, idleMs = IDLE_MS, beatMs = BEAT_MS, now = Date.now }) {
+function createWebPages({ box, emit, confirm = async () => false, color, stub = 0, start = forkPage, idleMs = IDLE_MS, beatMs = BEAT_MS, lateMs = 30000, now = Date.now }) {
   const pages = new Map(); // key -> page
 
   function failure(code, message) { return Object.assign(new Error(message || WHY[code] || 'The isolated browser is not open.'), { code }); }
@@ -114,6 +114,7 @@ function createWebPages({ box, emit, confirm = async () => false, color, stub = 
   // Ends a page, its process and its container. Resolves once the container is gone.
   function finish(p, code) {
     if (p.phase === 'ended') return p.killed;
+    const early = p.phase === 'starting';
     p.phase = 'ended';
     clearInterval(p.beat);
     clearTimeout(p.limit);
@@ -124,6 +125,8 @@ function createWebPages({ box, emit, confirm = async () => false, color, stub = 
     p.down(failure(code));
     if (code !== 'closed') emit(p.key, { type: 'ended', code, text: WHY[code] || WHY.lost });
     p.killed = box.kill(p.run.name).catch(() => {});
+    // Docker may still have been making it, and finishes that after it was told to stop.
+    if (early) setTimeout(() => { box.kill(p.run.name).catch(() => {}); }, lateMs).unref();
     return p.killed;
   }
 

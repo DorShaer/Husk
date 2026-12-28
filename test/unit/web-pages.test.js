@@ -5,13 +5,13 @@ const assert = require('node:assert');
 const { EventEmitter } = require('node:events');
 const { createWebPages } = require('../../src/lib/web-pages');
 
-function setup({ idleMs, beatMs } = {}) {
+function setup({ idleMs, beatMs, lateMs } = {}) {
   const events = [];
   const killed = [];
   const children = [];
   let made = 0;
   const pages = createWebPages({
-    idleMs, beatMs, emit: (key, ev) => events.push([key, ev]), 
+    idleMs, beatMs, lateMs, emit: (key, ev) => events.push([key, ev]), 
     box: { make: () => ({ name: `box${++made}`, exe: 'x', args: [], env: {} }), kill: async (name) => { killed.push(name); } },
     start: () => {
       const child = Object.assign(new EventEmitter(), { connected: true, sent: [], gone: false, kill() { child.gone = true; } });
@@ -43,11 +43,14 @@ test('a chat has one machine, and closing it ends exactly that one', async () =>
 });
 
 test('a chat closed while its browser starts leaves nothing behind', async () => {
-  const s = setup();
+  const s = setup({ lateMs: 20 });
   const opening = s.pages.open('a', 'https://example.com/');
   await s.pages.close('a');
   await assert.rejects(opening);
   assert.deepEqual([s.killed, s.pages.count()], [['box1'], 0]);
+  // Once more later, for a container docker was still making.
+  await soon(60);
+  assert.deepEqual(s.killed, ['box1', 'box1']);
 });
 
 test('only use keeps a machine, and one nobody uses ends', async () => {
