@@ -39,6 +39,12 @@ Out of scope:
 - DevTools is disabled in packaged builds (`webPreferences.devTools: !app.isPackaged`). The View menu entry, `F12`, and `Ctrl+Shift+I` are all no-ops in shipped installers. Source-tree runs (`./scripts/run.sh`) keep DevTools for development.
 - External URL clicks (plain-text URLs and OSC 8 hyperlinks emitted by the agent) route through a confirm dialog that shows the full URL before `shell.openExternal` runs. The renderer cannot open a URL silently.
 
+**Browser panel**
+- Pages served from this computer open in a sandboxed view with its own throwaway session and no preload bridge. Navigation stays on this computer's addresses.
+- Websites open in Chromium inside a local Docker container started with `--network none`, a read-only root, no capabilities, `no-new-privileges`, a system call list, and process, memory and CPU limits. No folder of the user's is mounted. Chromium's own sandbox stays on where Docker allows it.
+- Husk proxies the container's traffic over its standard input and output and connects to public addresses only.
+- Page text reaches an agent marked as content. Opening a site the user did not name asks first by default, and Preferences can turn the browser off for agents.
+
 **File permissions**
 - `~/.config/husk/` is created with mode 0700.
 - `~/.config/husk/config.json` is written with mode 0600.
@@ -72,7 +78,7 @@ Out of scope:
 **Dependencies**
 - `npm audit --audit-level=high` runs on every push and pull request in `.github/workflows/security.yml`; a high or critical advisory blocks the PR.
 - GitHub Actions are pinned by commit SHA. Dependabot opens weekly grouped PRs for npm minor and patch, plus action minor and patch; majors are human-authored.
-- The production dependency tree is intentionally small: `@xterm/*`, `node-pty`, `electron-updater`, `drawflow`.
+- The production dependency tree is intentionally small: `@xterm/*`, `node-pty`, `electron-updater`, `electron-log`, `officeparser`, `drawflow`.
 
 ## What Husk does not do
 

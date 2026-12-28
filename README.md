@@ -13,7 +13,7 @@
 [![License: Elastic 2.0](https://img.shields.io/badge/license-Elastic%202.0-blue)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/DorShaer/Husk?style=flat&color=F74A1D)](https://github.com/DorShaer/Husk/stargazers)
 
-Husk wraps `claude`, `copilot`, `codex`, `aider`, `gemini`, `kiro`, or any other terminal-based AI agent in a clean desktop window. Agents that speak a machine protocol run as a native chat: streamed markdown, tool calls you can open, diffs, permission cards, a model picker and image paste. The rest run in a real PTY. Sessions, a Terminal page, drag-drop file context, voice output and a one-glance dashboard come with it. Clone, install, run.
+Husk wraps `claude`, `copilot`, `codex`, `aider`, `gemini`, `kiro`, or any other terminal-based AI agent in a clean desktop window. Agents that speak a machine protocol run as a native chat: streamed markdown, tool calls you can open, diffs, permission cards, a model picker, image paste and a browser you share with the agent. The rest run in a real PTY. Sessions, a Terminal page, drag-drop file context, voice output and a one-glance dashboard come with it. Clone, install, run.
 
 
 https://github.com/user-attachments/assets/83dcddc4-27eb-4c3c-b36c-388214416d6f
@@ -32,6 +32,11 @@ CLI agents are powerful and free. But they live in a black-on-black terminal tha
 
 <img src="docs/images/husk-chat.png" alt="A Husk chat beside its Changes, Pull request, and Checks canvas" width="900" />
 <br /><sub><i>Keep the conversation, changed files, pull request, and check status together in Husk's Chat page.</i></sub>
+
+<br /><br />
+
+<img src="docs/images/husk-browser.png" alt="A chat beside the browser panel showing the page the agent built" width="900" />
+<br /><sub><i>See the app an agent is building, or a website, beside the chat. Point at anything on the page and say what should change.</i></sub>
 
 <br /><br />
 
@@ -205,7 +210,9 @@ a cleanup path such as `~/.local/share/husk`, the uninstaller skips that path.
    - **Sessions.** The column beside the thread lists every past session, grouped by folder, project and day, with its live state. Click one to reopen it with its history. A cold start reopens your newest session. Change this in Preferences > Workspace > Reopen the most recent conversation. Chat tabs survive a reload.
    - **The composer.** `/` lists every command the agent offers; scroll, or keep typing to narrow. `@` completes a file path. Up and Down recall earlier prompts. Alt+Backspace and Alt+Delete remove a word. Paste or drop an image and it goes with your next message.
    - **While it works.** Enter queues your next message and sends it when the agent is free. Up on an empty field takes the last queued message back, to edit or to delete. **Edit and resend** under a reply rewrites that prompt and replaces everything after it.
-   - **Models.** The model chip in the composer, or `/model`, lists the models your CLI itself offers and switches in place, without restarting the session. Type any other id the CLI accepts.
+   - **What still runs.** A line above the message box names the agents and commands a chat keeps running after its reply. Open it to follow, read or stop each one.
+   - **Usage limits.** A message sent while a plan limit is reached waits, and goes out when the limit resets.
+   - **Models.** The model chip in the composer, or `/model`, lists the models your CLI itself offers and switches in place, without restarting the session. Type any other id the CLI accepts. The effort chip appears for models that take one.
    - **Help.** The help button and native Help menu open the bundled documentation, keyboard shortcuts and troubleshooting guide, even offline. They also link to the repository and prefilled bug reports or feature requests.
 4. Drag files onto the window to share them with the agent, or use **Attach** in the composer.
 5. Switch pages with the rail or `Alt+1..7`. Open the command palette with `Cmd/Ctrl+Shift+K`. Outside terminals, `Cmd/Ctrl+K` also works.
@@ -214,6 +221,7 @@ a cleanup path such as `~/.local/share/husk`, the uninstaller skips that path.
 ### Pages
 
 - **Chat**: the conversation as a native thread, with a Sessions column beside it (or the CLI's own terminal when Preferences says so, or the CLI has no chat protocol). Open the Changes canvas to inspect the working-tree diff, the branch's pull request, and its checks beside the conversation. Drag-drop files and images; the status panel folds out on the right. Drag the edges of the navigation sidebar, Sessions column, and status panel to resize them; widths are remembered, and double-click resets them. Split the view to run two chats side by side (`Ctrl+\`). Chat actions copies the chat ID or resume command. Move discussion can also continue in a specific destination chat ID. The New menu lists installed CLIs; the composer's CLI and folder chips switch the conversation context, with an option to carry its history into the new session. The model picker follows the selected CLI, and switching CLIs asks you to pick a model for the new chat. When context runs low, Husk offers compaction where supported or a fresh conversation with the same CLI.
+- **Browser**: a panel beside the chat that you and the agent share. Apps on this computer open directly; websites open in a Docker container without your files or your network. Point at an element, box an area or draw, and send it with a note. Preferences > Browser decides whether agents may open pages. See [the browser guide](docs/browser.md).
 - **Terminal**: a real shell in your project, in tabs, pinned in the rail above the tool selector.
 - **Brain**: what Husk remembers. Save notes, teach it from text files, or let it capture a short record after a chat; the memories that fit are recalled into your next message. Mark a note as a rule to send it with unrelated chat prompts too. Rules default to global scope, can be limited to a workspace, and are included when a terminal session starts. The Rules tab shows disabled rules and rules held back by the prompt budget. Every memory can be pinned, edited, or removed, and the Synapses view shows how they connect.
 - **Agents**: pick which agent personas activate for the next session. Multiple can be active at once; import from any local CLI's agent dir, or install an agent pack from a local repo folder or a repo URL (e.g. `https://github.com/dev/agent-repo`). The live Agents map follows the background agents a chat starts, their recent tool calls, and any request waiting for you.
@@ -232,7 +240,7 @@ a cleanup path such as `~/.local/share/husk`, the uninstaller skips that path.
 - **GitHub**: the open pull requests and issues for the current project, with their checks, labels and review state, filtered as you type.
 - **Sessions**: resume any prior agent session from its JSONL log. Group the roster into folders you name. Agents a chat started are grouped under that chat rather than listed beside it.
 
-A command palette (`Cmd/Ctrl+Shift+K`, or `Cmd/Ctrl+K` outside terminals) searches chats, projects, workflows, agents, prompts and skills from anywhere. Preferences is its own page, opened from the rail, grouping settings into Workspace, Appearance, Voice & recaps, Usage & limits, Connections, and About & help (the About group reports the version and checks for updates).
+A command palette (`Cmd/Ctrl+Shift+K`, or `Cmd/Ctrl+K` outside terminals) searches chats, projects, workflows, agents, prompts and skills from anywhere. Preferences is its own page, opened from the rail, grouping settings into Workspace, Appearance, Browser, Voice & recaps, Usage & limits, Connections, and About & help (the About group reports the version and checks for updates).
 
 ## Architecture
 
@@ -256,7 +264,7 @@ husk/
 │   └── renderer/              UI (single-page Electron view)
 │       ├── index.html
 │       ├── app.js
-│       ├── chat-canvas.js     Changes, pull request, and checks beside a chat
+│       ├── chat-canvas.js     Changes, browser, pull request, and checks beside a chat
 │       ├── styles.css
 │       ├── assets/
 │       └── vendor/            Bundled xterm.js + addons
@@ -339,7 +347,7 @@ CI runs both jobs on every push to `main`, `development`, and `dev/**`, and on e
 
 ## Configuration
 
-Preferences groups settings into Workspace, Appearance, Voice & recaps, Usage & limits, Connections, and About & help. Search finds individual settings. Most preferences are stored in `~/.config/husk/config.json`; supported API keys use the operating system keychain.
+Preferences groups settings into Workspace, Appearance, Browser, Voice & recaps, Usage & limits, Connections, and About & help. Search finds individual settings. Most preferences are stored in `~/.config/husk/config.json`; supported API keys use the operating system keychain.
 
 - **Default chat CLI** in Workspace chooses the starting CLI. The New chat menu still lets you choose a different installed CLI for each discussion. **Agent name** lives in Voice & recaps.
 - **Active agent profiles**: one or more agent personas applied to the next session
@@ -347,6 +355,7 @@ Preferences groups settings into Workspace, Appearance, Voice & recaps, Usage & 
 - **Active project**: drives the agent's working directory so per-folder trust prompts work
 - **Theme and accent color**: 21 themes, 5 of them light. The dark set is Dark, Midnight, Tokyo Night, Catppuccin, Rose Pine, Gruvbox, Nord, Dracula, Ember, Solarized Dark, One Dark, Monokai, Everforest, Kanagawa, Eclipse, and High contrast dark. The light set is Light, Sepia, Solarized Light, High contrast light, and Glass (clear glass plates, frosted and transparent panes with lit edges, on a cool silver field). Pick a built-in accent or a custom color.
 - **Background image**: open Preferences → Appearance and use the first card to choose a local PNG, JPEG or WebP. Husk checks its byte and pixel limits, re-encodes it in a sandboxed helper, and stores a private copy without the source path. The image appears behind the interface, with a preview and adjustable dim and blur.
+- **Browser** (`browserOpen`: `auto`, `ask` or `never`): whether an agent may open pages beside the chat
 - **Usage**: a bell shows context, plan and daily budget readings when available. Warnings have configurable thresholds. An optional daily-budget confirmation asks before sending.
 - **Transcript retention**: keep local chat history for continuation between CLIs, with a default retention of 30 days.
 - **Voice** (enable, voice model, speaking rate)
@@ -356,7 +365,7 @@ Preferences groups settings into Workspace, Appearance, Voice & recaps, Usage & 
 
 ## Privacy
 
-Husk stores your data on your machine. No telemetry. No analytics. Network requests support configured integrations such as GitHub, updates, voice downloads and plan-usage readings, alongside each agent CLI's model calls. Usage preferences can disable direct plan-usage requests and rely on events reported by the CLI. Transcript storage, background processing and bundle staging run locally; a configured external scanner runs on the staged files.
+Husk stores your data on your machine. No telemetry. No analytics. Network requests support configured integrations such as GitHub, updates, voice downloads, the websites you open in the browser panel and plan-usage readings, alongside each agent CLI's model calls. Usage preferences can disable direct plan-usage requests and rely on events reported by the CLI. Transcript storage, background processing and bundle staging run locally; a configured external scanner runs on the staged files.
 
 ## License
 
