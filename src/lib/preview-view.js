@@ -43,7 +43,7 @@ function createPreviewViews({ WebContentsView, getWindow, emit, paused = () => f
     entry.ending = true;
     const gone = new Promise((resolve) => { wc.once('render-process-gone', resolve); });
     wc.forcefullyCrashRenderer();
-    await Promise.race([gone, wait(3000)]);
+    await Promise.race([gone, wait(15000)]);
     return true;
   }
   // Goes somewhere else. A page that is stuck would never let go by itself.

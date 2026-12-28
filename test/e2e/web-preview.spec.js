@@ -496,8 +496,8 @@ test('a page that closes itself, hangs or holds unsaved changes leaves a way on'
     const stuck = await a.use('look', {});
     expect([stuck.error, stuck.text]).toEqual([true, expect.stringContaining('not answering')]);
     await canvas.getByRole('button', { name: 'Reload the page' }).click();
-    await win.waitForTimeout(2500);
-    expect(await inPage('document.title')).toBe('Shop');
+    // What runs in a process that is ending is never answered.
+    await expect.poll(() => Promise.race([inPage('document.title').catch(() => ''), new Promise((r) => { setTimeout(r, 1000); })]), { timeout: 25000 }).toBe('Shop');
 
     await inPage('onbeforeunload = (e) => e.preventDefault(); 1');
     await press(20, 200);
