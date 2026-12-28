@@ -13542,11 +13542,12 @@ async function openWeb(key, url, agent = false) {
 }
 
 // Asks whether an agent may open an address, naming only what Husk itself read from it.
+// note is a warning, which only the user can answer.
 async function askOpen(key, url, file, note) {
   const web = !file && !previewUrl(url);
   const name = file ? path.basename(file) : new URL(url).host;
   const answer = await chatRuntime.ask({
-    tabId: key, title: `Open ${name}`, site: { what: 'open', name, url: file || url, web, note },
+    tabId: key, always: !!note, title: `Open ${name}`, site: { what: 'open', name, url: file || url, web, note },
     options: [{ optionId: 'once', name: 'Open', kind: 'allow_once' }, ...(web ? [{ optionId: 'any', name: 'Allow every site in this chat', kind: 'allow_always' }] : []), { optionId: 'no', name: 'Not now', kind: 'reject_once' }],
   });
   const yes = (answer === 'once' || answer === 'any') && browserPolicy.mode() !== 'never';
@@ -13554,9 +13555,13 @@ async function askOpen(key, url, file, note) {
   return yes ? '' : answer === 'no' ? 'The user said no. Do not ask again; go on without the page.' : 'The user did not answer. Go on without the page, or ask them.';
 }
 
+// A chat whose commands run unasked needs the user's word before its first web page.
+const LOOSE = 'This chat runs commands without asking. Text on a web page can influence what it runs.';
+const isLoose = (key) => runsUnasked((chatRuntime.info(key) || {}).command) && !browserPolicy.told(key);
+
 async function agentOpens(key, args) {
   const given = String(args.url || '').trim();
-  const { cwd, command } = chatRuntime.info(key) || {};
+  const { cwd } = chatRuntime.info(key) || {};
   let url = given ? previewUrl(given) || webUrl(given) : '';
   let file = '';
   if (given && !url) return { error: 'Only public http and https addresses, and pages on this computer, can be opened.' };
@@ -13570,11 +13575,10 @@ async function agentOpens(key, args) {
   if (!url) { previewEmit(key, { type: 'blank' }); return { text: 'The browser panel is open on its start page. Nothing is loaded in it yet.' }; }
   const web = !previewUrl(url);
   if (web && holdsSecret(url)) return { error: 'That address carries what looks like a key or token, so it was not opened.' };
-  // A chat whose commands run unasked is told so before its first web page.
-  const loose = web && runsUnasked(command) && !browserPolicy.told(key);
+  const loose = web && isLoose(key);
   let chosen = browserPolicy.named(key, url, file ? path.basename(file) : '');
   if (loose || browserPolicy.open(key, url, file ? path.basename(file) : '') === 'ask') {
-    const refused = await askOpen(key, url, file, loose ? 'This chat runs commands without asking. Text on a web page can influence what it runs.' : '');
+    const refused = await askOpen(key, url, file, loose ? LOOSE : '');
     if (refused) return { error: refused };
     if (loose) browserPolicy.tell(key);
     chosen = true;
@@ -13614,13 +13618,20 @@ async function agentLooks(key, args) {
       browserPolicy.allow(key, `https://${host}/`, answer);
       return agentLooks(key, args);
     }
-  } else if (browserPolicy.readLocal(key, previewUrl(seen.url)) === 'ask') {
-    const refused = await askOpen(key, previewUrl(seen.url), '');
-    return refused ? { error: refused } : agentLooks(key, args);
+  } else {
+    const asks = previewViews.frames(key).map(previewUrl).find((url) => browserPolicy.readLocal(key, url) === 'ask');
+    if (asks) { const refused = await askOpen(key, asks, ''); return refused ? { error: refused } : agentLooks(key, args); }
+  }
+  const outside = page === webPages || previewViews.outside(key);
+  if (outside && isLoose(key)) {
+    const refused = await askOpen(key, seen.url, '', LOOSE);
+    if (refused) return { error: refused };
+    browserPolicy.tell(key);
+    return agentLooks(key, args);
   }
   // What a web page says has now reached the agent, so its commands ask again.
   if (browserPolicy.mode() === 'never') return OFF;
-  if ((page === webPages || previewViews.outside(key)) && browserPolicy.readSite(key) && (chatRuntime.info(key) || {}).allowAll) {
+  if (outside && browserPolicy.readSite(key) && (chatRuntime.info(key) || {}).allowAll) {
     chatRuntime.allowAll({ tabId: key, on: false });
     chatRuntime.say({ tabId: key, text: 'This chat has read a web page, so commands ask again. You can allow all once more.' });
   }

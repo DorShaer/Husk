@@ -281,6 +281,8 @@ function createPreviewViews({ WebContentsView, getWindow, emit, paused = () => f
     show, place, hide, hideOne, shot, go, close, ready, look, act, survey, leaveAnyway, embed, outside, focus,
     drop(key) { close(key); embeds.delete(key); },
     where: (key) => (views.has(key) ? views.get(key).view.webContents.getURL() : ''),
+    // Every address shown in a page, its frames' included.
+    frames: (key) => (views.has(key) ? views.get(key).view.webContents.mainFrame.framesInSubtree.map((f) => f.url) : []),
     url: (key) => (views.has(key) ? views.get(key).view.webContents.getURL() : ''),
     has: (key) => views.has(key),
     closeAll() { for (const key of [...views.keys()]) close(key); },

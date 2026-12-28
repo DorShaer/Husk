@@ -38,6 +38,6 @@ test('a CLI that runs its commands without asking is known by its flags', () => 
     assert.equal(runsUnasked(cli), false, cli);
     assert.equal(runsUnasked([cli, ...withAutopilotArgs(cli)].join(' ')), true, cli);
   }
-  for (const line of ['claude --dangerously-skip-permissions', 'claude --permission-mode=bypassPermissions', 'gemini -y', 'gemini --approval-mode=yolo', 'codex --full-auto', 'codex -s danger-full-access', "codex -c 'approval_policy=\"never\"'"]) assert.equal(runsUnasked(line), true, line);
+  for (const line of ['claude --dangerously-skip-permissions', 'claude --permission-mode=bypassPermissions', 'gemini -y', 'gemini --approval-mode=yolo', 'codex --full-auto', 'codex -s danger-full-access', 'codex -sdanger-full-access', 'codex -anever', 'codex --config=approval_policy=never', 'codex -c sandbox_mode=danger-full-access', 'copilot --allow-all=true', "codex -c 'approval_policy=\"never\"'"]) assert.equal(runsUnasked(line), true, line);
   for (const line of ['', 'claude --permission-mode plan', 'gemini --approval-mode default', '/opt/yolo/claude --model opus', 'codex -a on-request']) assert.equal(runsUnasked(line), false, line);
 });
