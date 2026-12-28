@@ -324,7 +324,8 @@ function cursor(x, y) {
   return el.closest('a[href]') ? 'pointer' : /^(INPUT|TEXTAREA)$/.test(el.tagName) || [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) ? 'text' : 'default';
 }
 
-const call = (fn, args) => `(${fn})(${args.map((a) => JSON.stringify(a === undefined ? null : a)).join(',')})`;
+const literal = (value) => JSON.stringify(value === undefined ? null : value).replace(/[<>\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const call = (fn, args) => `(${fn})(${args.map(literal).join(',')})`;
 const script = (fn, ...args) => call(fn, args);
 const using = (helper, fn, ...args) => `(() => { ${helper}\nreturn ${call(fn, args)}; })()`;
 

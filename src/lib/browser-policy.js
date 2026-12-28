@@ -157,12 +157,12 @@ function createBrowserPolicy({ mode = () => 'auto' } = {}) {
     },
     // Notes that a website's words reached this chat. True the first time.
     readSite(key) { const c = chat(key); const first = !c.read; c.read = true; return first; },
-    // An address a chat only mentioned, as Husk may try it by itself, or ''.
+    // An address a chat mentioned, as Husk may try it by itself, or '': in full for
+    // this chat's own server, the front page of any other.
     tries(key, url) {
       const c = chat(key);
       if (c.own.has(place(url))) return url;
-      const u = new URL(url);
-      return current() === 'auto' && !c.read ? u.origin + u.pathname : '';
+      return current() === 'auto' && !c.read ? `${new URL(url).origin}/` : '';
     },
     // Whether where an address leads by itself is part of what the user asked for:
     // a site's front address, or an address written out in full.

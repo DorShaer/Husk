@@ -130,6 +130,10 @@ test('the app a turn wrote is found wherever it is, and old or tool-made pages a
   watch.learn('again', cwd, [...write('1', made, 'done'), ...write('2', kept, 'error'), { type: 'tool', id: '3', kind: 'read', status: 'done', input: { file_path: kept } }, { type: 'text_final', text: `see ${kept}` }]);
   assert.equal(watch.latest('again').page, made);
   assert.equal(watch.wrote('again', kept), false);
+  // An edit counts for the file it was made to, not for one its text names.
+  watch.learn('again', cwd, [{ type: 'tool', id: '1', kind: 'edit', status: 'done', input: { file_path: made, content: `<a href="${kept}">`, new_string: kept } }]);
+  assert.equal(watch.wrote('again', made), true);
+  assert.equal(watch.wrote('again', kept), false);
 
   // While the turn runs, a file counts once it is written, not when it is named.
   const seen = put('elsewhere/seen.html', 'x', true);

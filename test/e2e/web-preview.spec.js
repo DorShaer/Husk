@@ -335,19 +335,21 @@ test('the page has no way into Husk, asks before leaving, and is told no', async
 });
 
 test('each chat keeps its own page, and closing the chat ends it', async () => {
+  const second = base.replace('localhost', '127.0.0.1');
+  // An address that is only named opens at its front page.
   await say(`see ${base}/one`);
-  await expect.poll(shown).toEqual([`${base}/one`]);
+  await expect.poll(shown).toEqual([`${base}/`]);
   const first = await win.evaluate(() => activeTabId);
   await win.evaluate(() => openNewChatTab({}));
   await expect.poll(shown).toEqual([]);
-  await say(`see ${base}/two`);
-  await expect.poll(shown).toEqual([`${base}/two`]);
+  await say(`see ${second}/two`);
+  await expect.poll(shown).toEqual([`${second}/`]);
   await win.evaluate(() => setPage('sessions'));
   await expect.poll(shown).toEqual([]);
   await win.evaluate((id) => { setPage('chat'); activateTab(id); }, first);
-  await expect.poll(shown).toEqual([`${base}/one`]);
+  await expect.poll(shown).toEqual([`${base}/`]);
   await win.evaluate((id) => closeTab(id), first);
-  await expect.poll(async () => (await pages()).map((p) => p.url)).toEqual([`${base}/two`]);
+  await expect.poll(async () => (await pages()).map((p) => p.url)).toEqual([`${second}/`]);
 });
 
 test('a page written without a server is shown, and refreshed when it changes', async () => {
@@ -609,6 +611,21 @@ test('in a small window a question in the chat is never behind the page', async 
     await expect(canvas).toBeVisible();
     await expect(pane.locator('.chat-input')).toHaveValue('half a thought');
   } finally { a.end(); }
+});
+
+test('an answer about one page does not count for another that opened meanwhile', async () => {
+  const other = http.createServer((q, r) => { r.setHeader('Content-Type', 'text/html'); r.end('<title>Other</title>other'); });
+  await new Promise((resolve) => other.listen(0, resolve));
+  const a = await agent();
+  try {
+    expect((await a.use('open', { url: `${base}/` })).error).toBe(false);
+    const act = a.use('act', { action: 'press', key: 'Tab' });
+    const answer = pane.locator('.chat-perm.is-site').getByRole('button', { name: 'Let it click and type' });
+    await expect(answer).toBeVisible();
+    await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows()[0].contentView.children.find((v) => v.webContents && /^http:/.test(v.webContents.getURL())).webContents.loadURL(url), `http://localhost:${other.address().port}/`);
+    await answer.click();
+    expect((await act).text).toContain('The page changed');
+  } finally { a.end(); other.close(); }
 });
 
 test('an address in a reply opens beside the chat when it is pressed', async () => {

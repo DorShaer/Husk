@@ -133,7 +133,7 @@ test('after a website was read, this computer\'s other addresses ask, and are no
   let mode = 'auto';
   const p = createBrowserPolicy({ mode: () => mode });
   p.printed('a', 'ready on http://localhost:5173/', 'npm run dev');
-  assert.equal(p.tries('a', 'http://localhost:9000/api?go=1#x'), 'http://localhost:9000/api');
+  assert.equal(p.tries('a', 'http://localhost:9000/api?go=1#x'), 'http://localhost:9000/');
   assert.equal(p.tries('a', 'http://localhost:5173/?token=1'), 'http://localhost:5173/?token=1');
   assert.deepEqual([p.readSite('a'), p.readSite('a')], [true, false]);
   p.printed('a', 'ready on http://localhost:7000/', 'npm run dev');

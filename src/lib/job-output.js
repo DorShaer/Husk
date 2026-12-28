@@ -14,11 +14,11 @@ function readJobOutput(file, id) {
   let fd = null;
   try {
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- named by the CLI for this job and checked above
-    if (!fs.lstatSync(file).isFile()) return none;
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- the same file
     fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0));
     const st = fs.fstatSync(fd);
-    if (!st.isFile()) return none;
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- the same file, to see that its name is no link
+    const named = fs.lstatSync(file);
+    if (!st.isFile() || !named.isFile() || named.dev !== st.dev || named.ino !== st.ino) return none;
     const start = Math.max(0, st.size - TAIL_BYTES);
     const bytes = Buffer.alloc(st.size - start);
     let text = bytes.toString('utf8', 0, fs.readSync(fd, bytes, 0, bytes.length, start));

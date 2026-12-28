@@ -4674,7 +4674,7 @@ if (window.husk.chat) {
     if (ev?.type === 'text_final') window.HuskPreview.read(tabId, ev.text);
     else if (ev?.type === 'tool' && ev.output) {
       const call = (tab.chat.getState().items || []).find((it) => it.kind === 'tool' && it.id === ev.id);
-      if (!window.HuskChatEvents.isBrowserTool(call)) window.HuskPreview.read(tabId, ev.output);
+      if (call?.toolKind === 'execute') window.HuskPreview.read(tabId, ev.output);
     }
     else if (ev?.type === 'turn_end') window.HuskPreview.read(tabId, lastReply(tab));
     if (ev?.type === 'turn_end' && tab.restartAfterReply) {

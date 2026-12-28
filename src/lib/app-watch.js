@@ -103,6 +103,12 @@ function createAppWatch({ home = os.homedir(), tracked = async () => false, now 
     return { touched: fresh.length > 0, page: pages[0] || '', app };
   }
 
+  // The files an edit was made to, not the ones its text names.
+  function targets(ev) {
+    const { file_path: file, path: at, notebook_path: book } = (ev.input && typeof ev.input === 'object' && ev.input) || {};
+    return strings([file, at, book, ev.locations, (ev.diffs || []).map((d) => d && d.path)]).filter((name) => WHOLE.test(name));
+  }
+
   // Files a resumed chat's history shows it wrote, so its app can be opened again.
   function learn(key, cwd, events) {
     begin(key, cwd);
@@ -110,7 +116,7 @@ function createAppWatch({ home = os.homedir(), tracked = async () => false, now 
     s.start = 0;
     const list = events || [];
     const done = new Set(list.filter((e) => e && e.type === 'tool' && e.status === 'done').map((e) => e.id));
-    for (const ev of list) if (ev && ev.type === 'tool' && ev.kind === 'edit' && done.has(ev.id)) note(key, ev);
+    for (const ev of list) if (ev && ev.type === 'tool' && ev.kind === 'edit' && done.has(ev.id)) for (const name of targets(ev)) add(s, name);
     for (const file of s.turn.keys()) if (statFile(file)) s.files.add(file);
     s.turn = new Map();
     s.text = '';

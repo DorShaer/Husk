@@ -57,4 +57,14 @@ function realPathInside(target, root) {
   }
 }
 
-module.exports = { resolveInside, isInside, realParentInside, realPathInside };
+// True when name, read from base, is a Windows network or device path outside
+// base. By string only, so nothing is contacted.
+function isRemotePath(base, name, platform = process.platform) {
+  if (platform !== 'win32') return false;
+  const target = path.win32.resolve(base, name);
+  if (!target.startsWith('\\\\')) return false;
+  const rel = path.win32.relative(base, target);
+  return path.win32.isAbsolute(rel) || rel.split('\\')[0] === '..';
+}
+
+module.exports = { resolveInside, isInside, realParentInside, realPathInside, isRemotePath };

@@ -31,8 +31,8 @@ const { turnLineMs, lastLineMatchSteps } = require('./lib/session-activity');
 const { createFileFactsCache } = require('./lib/session-cache');
 const { activityFromEvents, peekFromEvents, peekFromTranscript, pulseFromTranscript } = require('./lib/session-peek');
 const { sessionTargets } = require('./lib/session-delete');
-const { opensAsDocument } = require('./lib/open-file');
-const { resolveInside, isInside, realParentInside, realPathInside } = require('./lib/path-confine');
+const { opensAsDocument, namedAsPicture } = require('./lib/open-file');
+const { resolveInside, isInside, realParentInside, realPathInside, isRemotePath } = require('./lib/path-confine');
 const { openCommand: bgOpenCommand, controlArgs: bgControlArgs, controlFailure: bgControlFailure } = require('./lib/bg-agent-open');
 const { isLive: agentIsLive, settle: agentSettle, waitingOn: agentWaitingOn, displayNeeds: agentDisplayNeeds } = require('./lib/agent-state');
 const { createChatRuntime } = require('./lib/chat-runtime');
@@ -11587,13 +11587,11 @@ ipcMain.handle('sessions:delete', async (_e, payload) => {
 
 ipcMain.handle('fs:open', (_e, p) => { if (!p) return false; shell.openPath(p); return true; });
 
-// Opens a file a chat wrote in the desktop's own app for it. A file outside the
-// chat's folder, or one the desktop would run, is shown in its folder instead.
 // A picture a chat's tool call names, decoded for the thread.
 ipcMain.handle('chat:image', (_e, { tabId, path: name } = {}) => {
   const run = imageTail.then(async () => {
     const chat = chatRuntime.info(tabId);
-    if (!chat || !chat.cwd || typeof name !== 'string' || !name || name.includes('\0')) return { ok: false };
+    if (!chat || !chat.cwd || typeof name !== 'string' || !name || name.includes('\0') || isRemotePath(chat.cwd, name)) return { ok: false };
     try {
       const source = bgImage.readRegularFile(path.resolve(chat.cwd, name), bgImage.MAX_BYTES);
       const { mime } = imagePreview.inspect(source);
@@ -11603,13 +11601,18 @@ ipcMain.handle('chat:image', (_e, { tabId, path: name } = {}) => {
   imageTail = run.catch(() => {});
   return run;
 });
-function isPicture(file) { try { imagePreview.inspect(bgImage.readRegularFile(file, bgImage.MAX_BYTES)); return true; } catch (_) { return false; } }
+function isPicture(file) {
+  try { return namedAsPicture(file, imagePreview.inspect(bgImage.readRegularFile(file, bgImage.MAX_BYTES)).format); } catch (_) { return false; }
+}
 
+// Opens a file a chat wrote in the desktop's own app for it. A file outside the
+// chat's folder, or one the desktop would run, is shown in its folder instead.
 ipcMain.handle('fs:openFromChat', async (_e, { tabId, path: name, fromRepo } = {}) => {
   const chat = chatRuntime.info(tabId);
   if (!chat || !chat.cwd || typeof name !== 'string' || !name || name.includes('\0')) return { ok: false, error: 'This chat is not running.' };
   let base = chat.cwd;
   if (fromRepo) base = String(await gitOutA(['-C', chat.cwd, 'rev-parse', '--show-toplevel']) || '').trim() || base;
+  if (isRemotePath(base, name)) return { ok: false, error: 'Husk does not open files on a network share outside this chat\'s folder.' };
   const file = path.resolve(base, name);
   let stat;
   try { stat = fs.statSync(file); } catch (_) { return { ok: false, error: 'That file is no longer there.' }; }
@@ -13691,6 +13694,8 @@ async function browserAnswer(key, name, args) {
     browserPolicy.allow(key, url);
     const since = pausedFor(key, name);
     if (since) return { error: since };
+    // The answer was for the page that was open when it was asked.
+    if (page !== pageOf(key) || browserPolicy.act(key, page.where(key)) !== 'yes') return { error: 'The page changed while the user was answering. Look at it again first.' };
   }
   await page.act(key, args);
   return agentLooks(key, {});

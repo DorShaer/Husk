@@ -15,4 +15,11 @@ function opensAsDocument(file, stat, platform = process.platform) {
   return (DOCUMENTS.has(ext) || SOURCE.has(ext)) && !(stat && stat.mode & 0o111);
 }
 
-module.exports = { opensAsDocument };
+const PICTURES = new Map([['.png', 'png'], ['.jpg', 'jpeg'], ['.jpeg', 'jpeg'], ['.gif', 'gif'], ['.webp', 'webp']]);
+
+// True when the file's name says the same picture format as its content.
+function namedAsPicture(file, format) {
+  return !!format && PICTURES.get(path.extname(String(file || '')).toLowerCase()) === format;
+}
+
+module.exports = { opensAsDocument, namedAsPicture };
