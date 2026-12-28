@@ -203,9 +203,9 @@ test('a check of what was typed runs after the typing, also when that waits for 
   w.page.handle({ op: 'call', id: 1, name: 'picture', args: {} });
   await soon();
   w.page.handle({ op: 'input', event: { kind: 'key', down: true, key: 'a', code: 'KeyA', vk: 65 } });
-  w.page.handle({ op: 'call', id: 2, name: 'run', args: { code: 'CHECK', after: true } });
+  w.page.handle({ op: 'call', id: 2, name: 'secret', args: {} });
   await soon();
-  const order = () => w.sent.filter((m) => m.method.startsWith('Input.') || JSON.stringify(m.params || {}).includes('CHECK')).map((m) => m.method);
+  const order = () => w.sent.filter((m) => m.method.startsWith('Input.') || /huskWatch/.test((m.params || {}).expression)).map((m) => m.method);
   assert.deepEqual(order(), []);
   w.line().say({ id: w.sent.find((m) => m.method === 'Page.captureScreenshot').id, result: { data: jpeg(10, 10).toString('base64') } });
   await soon();

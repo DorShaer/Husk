@@ -18,7 +18,7 @@ function setup({ idleMs, beatMs } = {}) {
       child.send = (m) => {
         child.sent.push(m);
         if (m.op === 'start') setImmediate(() => child.emit('message', { type: 'live' }));
-        if (m.op === 'call') setImmediate(() => child.emit('message', { type: 'reply', id: m.id, value: m.name === 'run' ? child.answer : undefined }));
+        if (m.op === 'call') setImmediate(() => child.emit('message', { type: 'reply', id: m.id, value: /^(?:run|secret)$/.test(m.name) ? child.answer : undefined }));
       };
       children.push(child);
       return child;

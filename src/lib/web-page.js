@@ -354,6 +354,7 @@ function createWebPage({ tell, connect = openLine }) {
 
   // A person's mouse and keyboard, as the panel saw them.
   let entered = Promise.resolve(); // done once the page has all the input sent so far
+  let typedOn = null; // the page last typed on, until that is asked about
   async function input(e) {
     if (!await still()) return;
     if (e.kind === 'move') {
@@ -370,8 +371,9 @@ function createWebPage({ tell, connect = openLine }) {
       await mouse('mouseWheel', e.x, e.y, { deltaX: num(e.dx, -5000, 5000), deltaY: num(e.dy, -5000, 5000), modifiers: bits(e) });
     } else if (e.kind === 'key') {
       const text = e.down && !e.ctrl && !e.meta && String(e.key).length === 1 ? String(e.key) : e.down && e.key === 'Enter' ? '\r' : '';
+      if (text && text !== '\r') typedOn = visit;
       await send('Input.dispatchKeyEvent', { type: e.down ? (text ? 'keyDown' : 'rawKeyDown') : 'keyUp', key: line(e.key, 30) || ' ', code: line(e.code, 30), windowsVirtualKeyCode: num(e.vk, 0, 255), modifiers: bits(e), ...(text ? { text } : {}) });
-    } else if (e.kind === 'text') await send('Input.insertText', { text: String(e.text || '').slice(0, 100000) });
+    } else if (e.kind === 'text') { typedOn = visit; await send('Input.insertText', { text: String(e.text || '').slice(0, 100000) }); }
   }
 
   const calls = {
@@ -386,9 +388,14 @@ function createWebPage({ tell, connect = openLine }) {
       return String((h.entries[h.currentIndex] || {}).url || '').slice(0, AT_MAX);
     },
     async settled() { for (let i = 0; loading && i < 80; i++) await wait(100); },
-    // after waits for the input that came first.
-    async run({ code, after }) {
-      if (after) await entered;
+    // Whether anything private was typed. A page that is gone cannot say, so yes.
+    async secret() {
+      await entered;
+      const on = typedOn;
+      typedOn = null;
+      return (on !== null && on !== visit) || await run(scripts.secret()) !== false || (on !== null && on !== visit);
+    },
+    async run({ code }) {
       const value = await run(code);
       if (value !== undefined && JSON.stringify(value).length > VALUE_MAX) throw new Error('The page is too large to read.');
       return value;

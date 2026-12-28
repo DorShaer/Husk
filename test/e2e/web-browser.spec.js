@@ -275,6 +275,26 @@ test('the user typing on a page pauses the agent until it is handed back, and la
     const after = await a.use('look', {});
     expect(after.error).toBe(false);
     expect(after.text).not.toContain('hunter2');
+    // Also when the keyboard has left the field at once.
+    const fields = await win.evaluate(() => window.husk.preview.survey(activeTabId)).then((map) => Object.fromEntries(map.elements.map((e) => [e.name, e.box])));
+    await click(fields.Search);
+    await win.evaluate(() => {
+      const press = (key, code, vk, shift) => { for (const down of [true, false]) window.husk.preview.input(activeTabId, { kind: 'key', down, key, code, vk, shift }); };
+      press('Tab', 'Tab', 9);
+      window.husk.preview.input(activeTabId, { kind: 'text', text: 'hunter3' });
+      press('Tab', 'Tab', 9, true);
+      press('x', 'KeyX', 88);
+    });
+    await say('go on again');
+    await win.waitForTimeout(500);
+    expect((await a.use('look', {})).error).toBe(true);
+    await canvas.getByRole('button', { name: /The agent is paused on this page/ }).click();
+    // Once resumed, plain typing goes back with the next message.
+    await click(fields.Search);
+    await win.keyboard.type('y');
+    await say('and on');
+    await expect(canvas.locator('.pv-agent.is-held')).toBeHidden();
+    expect((await a.use('look', {})).text).toMatch(/value "[^"]*y/);
     expect(seen.error).toBe(false);
   } finally { a.end(); }
 });

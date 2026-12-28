@@ -5,7 +5,11 @@
 // Code Husk runs inside a previewed page, in a world of its own that the page
 // cannot reach. Each function is sent as text, so none may use this module.
 
-// Keeps the recent frame times, long tasks and layout shifts.
+// Whether a field takes a password, a code or a card.
+function guarded(el) { return el.type === 'password' || /one-time-code|password|cc-/.test(el.autocomplete || ''); }
+
+// Keeps the recent frame times, long tasks and layout shifts, and whether anything
+// was typed in a guarded field or a frame had the keyboard.
 function watch() {
   if (window.huskWatch) return;
   const w = window.huskWatch = { frames: [], long: [], shifts: [], refs: [] };
@@ -21,6 +25,8 @@ function watch() {
   const keep = (list, entry) => { list.push(entry); if (list.length > 2000) list.splice(0, 1000); };
   observe('longtask', (e) => keep(w.long, [e.startTime, e.duration]));
   observe('layout-shift', (e) => { if (!e.hadRecentInput) keep(w.shifts, [e.startTime, e.value]); });
+  addEventListener('beforeinput', (e) => { if (e.isTrusted && guarded(e.composedPath()[0])) w.typed = true; }, true);
+  addEventListener('blur', (e) => { if (e.target === window && document.activeElement && document.activeElement.tagName === 'IFRAME') w.typed = true; }, true);
 }
 
 // What a control is called, by everything that can name it on screen.
@@ -48,7 +54,7 @@ function read(from) {
     const r = box(el);
     const label = called(el);
     const menu = el.tagName === 'SELECT';
-    const value = menu ? [...el.selectedOptions].map((c) => words(c.text, 40)).join(', ') : 'value' in el && el.type !== 'password' && !/^(button|submit)$/.test(el.type || '') ? words(el.value, 60) : '';
+    const value = guarded(el) ? '' : menu ? [...el.selectedOptions].map((c) => words(c.text, 40)).join(', ') : 'value' in el && !/^(button|submit)$/.test(el.type || '') ? words(el.value, 60) : '';
     const choices = menu ? ` choices: ${[...el.options].slice(0, 30).map((c) => words(c.text, 40)).join(' | ')}` : '';
     const off = r.bottom < 0 || r.top > innerHeight;
     return `${i + 1}. ${el.tagName.toLowerCase()}${el.type && !menu ? `[${el.type}]` : ''} "${label}"${value ? ` value "${value}"` : ''}${el.checked ? ' checked' : ''}${el.disabled ? ' disabled' : ''}${off ? ' (off screen)' : ''}${choices}`;
@@ -105,7 +111,7 @@ function locate(n) {
   const wrap = top && top.closest('label');
   return {
     x: Math.round(x), y: Math.round(y), label, covered: !!top && !el.contains(top) && !top.contains(el) && !(wrap && wrap.control === el), changed: !!w.names && w.names[n - 1] !== label,
-    secret: el.type === 'password' || /one-time-code|password|^cc-/.test(el.autocomplete || ''),
+    secret: guarded(el),
     // Whether it takes text, and whether using it sends a form.
     field: el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(?:submit|button|reset|image|checkbox|radio|file|range|color|hidden)$/.test(el.type)),
     submits: !!el.form && /^(?:submit|image)$/.test(el.type || ''),
@@ -138,13 +144,17 @@ function choose(n, index, text) {
   return true;
 }
 
-// Whether what has the keyboard is private: a password, a code, a card, or a
-// field that cannot be looked into.
+// Whether anything private was typed since this was last asked, or what has the
+// keyboard is private: a guarded field, or one that cannot be looked into.
 function secret() {
+  const w = window.huskWatch || {};
+  const { typed } = w;
+  w.typed = false;
+  if (typed) return true;
   let el = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement').get.call(document);
   while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
   if (!el || el === document.body) return false;
-  return el.tagName === 'IFRAME' || el.tagName.includes('-') || el.type === 'password' || /one-time-code|password|cc-/.test(el.autocomplete || '');
+  return el.tagName === 'IFRAME' || el.tagName.includes('-') || guarded(el);
 }
 
 // Draws the list of a menu field in the page itself, where a picture of the page
@@ -331,6 +341,6 @@ const using = (helper, fn, ...args) => `(() => { ${helper}\nreturn ${call(fn, ar
 
 const CELL = 8;
 module.exports = {
-  watch: () => script(watch), menus: () => script(menus), read: (from) => using(called, read, from), locate: (n) => using(called, locate, n), focused: () => using(called, focused),
-  option: (n, text) => script(option, n, text), choose: (n, index, text) => script(choose, n, index, text), secret: () => script(secret), pointer: (at) => script(pointer, at), cursor: (x, y) => script(cursor, x, y), survey: () => using(describe, survey, CELL),
+  watch: () => using(guarded, watch), menus: () => script(menus), read: (from) => using(`${called}\n${guarded}`, read, from), locate: (n) => using(`${called}\n${guarded}`, locate, n), focused: () => using(called, focused),
+  option: (n, text) => script(option, n, text), choose: (n, index, text) => script(choose, n, index, text), secret: () => using(guarded, secret), pointer: (at) => script(pointer, at), cursor: (x, y) => script(cursor, x, y), survey: () => using(describe, survey, CELL),
 };

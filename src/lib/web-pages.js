@@ -3,7 +3,6 @@
 const { fork } = require('child_process');
 const path = require('path');
 const { createDriver } = require('./page-driver');
-const scripts = require('./page-scripts');
 const { webUrl, pageHost } = require('./browser-policy');
 const { CHROME_ARGS } = require('./web-page');
 
@@ -215,14 +214,14 @@ function createWebPages({ box, emit, confirm = async () => false, color, stub = 
       p.checking = true;
       for (let seen = -1; seen !== p.typed && !p.secret;) {
         seen = p.typed;
-        if (await call(p, 'run', { code: scripts.secret(), after: true }).catch(() => true)) p.secret = true;
+        if (await call(p, 'secret').catch(() => true)) p.secret = true;
       }
       p.checking = false;
       const { backAt } = p;
       p.backAt = 0;
       if (backAt) this.handBack(p.key, backAt);
     },
-    hold(key, on) { const p = pages.get(key); if (p) { p.held = on ? 'user' : ''; if (!on) p.secret = false; emit(key, { type: 'held', on: !!on }); } },
+    hold(key, on) { const p = pages.get(key); if (p) { p.held = on ? 'user' : ''; if (!on && p.secret) { p.secret = false; call(p, 'secret').catch(() => {}); } emit(key, { type: 'held', on: !!on }); } },
     // A message to the agent hands back a page that was only typed on, never one
     // the user paused or typed something private on. at is when it was written:
     // one that waited in line says nothing of what was typed since. One that comes
