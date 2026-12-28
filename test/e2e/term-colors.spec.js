@@ -4,7 +4,7 @@
 // agent running inside it. An agent that assumes it owns the window sets the
 // terminal's default background at startup (copilot emits OSC 11;#0D1117
 // after probing with OSC 11;?), which painted the canvas the agent's colour
-// on first launch — and only there, because a reload reattaches without
+// on first launch, and only there, because a reload reattaches without
 // replaying scrollback, so the set never reached the fresh terminal.
 //
 // The contract: a colour *set* from the agent is swallowed; a pure `?` query

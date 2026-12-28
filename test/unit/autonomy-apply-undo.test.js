@@ -1,15 +1,8 @@
 'use strict';
 
-// Apply used to be the one irreversible step in a system whose whole promise is
-// reversibility. The pre-run snapshot captures the run's worktree, Apply copies
-// out of that worktree into the real project, and Apply then deletes the
-// worktree. Revert therefore restored a directory nobody was looking at while
-// every applied change stayed in the repo.
-//
-// The fix is a scoped snapshot of the destination, taken before the copy. These
-// tests exercise that round trip against the real modules: capture the project
-// side of the change set, apply, then restore and assert the project is back
-// where it started without touching anything the apply never wrote.
+// Undoing an apply: a snapshot of the project side of the change set is taken
+// before the copy, and restoring it puts the project back without touching
+// anything the apply never wrote.
 
 const { test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');

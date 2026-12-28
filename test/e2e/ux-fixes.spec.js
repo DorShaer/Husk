@@ -47,7 +47,7 @@ test('the rail ends with Preferences and carries no new-chat tool pill', async (
       headerAutopilotExists: !!document.getElementById('btn-autopilot'),
     };
   });
-  // The rail no longer carries the new-chat pill; Preferences stays last.
+  // Preferences is the last item, and the rail holds no new-chat pill.
   expect(order.hasToolPill).toBe(false);
   expect(order.prefs).toBeGreaterThan(order.terminal);
   // The row is its name alone, with no maturity tag beside it.
