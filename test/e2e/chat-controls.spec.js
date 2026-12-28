@@ -76,6 +76,8 @@ test('trying before the reset keeps a refused message in the queue', async () =>
 test('what is typed while a chat restarts is neither lost nor sent twice', async () => {
   await say('before');
   await expect(pane.locator('.chat-item-text')).toHaveCount(1);
+  // A restart during a reply asks first.
+  await expect.poll(() => win.evaluate(() => TABS.get(activeTabId).chat.isRunning())).toBe(false);
   await win.evaluate(() => { window.restarted = restartPty({ silent: true }); });
   await say('during, early');
   await expect(pane.locator('.chat-input')).toHaveAttribute('placeholder', /Starting/);
