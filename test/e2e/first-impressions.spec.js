@@ -156,3 +156,17 @@ test('an existing install keeps its rail, and the chat page explains itself', as
     await expect(win.locator('.wfx-hero-stats')).toBeHidden();
   } finally { await app.close(); }
 });
+
+test('a fix release brings no notes of its own, and shows those of the release it fixes', async () => {
+  const home = makeHome({ firstRunDone: true, skipWelcome: true, welcomeVersion: 99, tourVersion: 99, lastSeenVersion: '9.9.9' });
+  const { app, win } = await launch(home);
+  try {
+    await win.waitForFunction(() => typeof whatsNewSince === 'function');
+    // eslint-disable-next-line no-undef
+    const got = await win.evaluate(() => [['2.16.0', '2.16.1'], ['2.15.0', '2.16.1'], ['2.15.0', '2.16.0'], ['2.12.0', '2.13.1'], ['2.16.1', '42.11.18']].map(([seen, now]) => whatsNewSince(seen, now)));
+    expect(got).toEqual(['', '2.16.0', '2.16.0', '2.13.0', '']);
+    // Spelling is checked where a message is written and nowhere else.
+    expect(await win.evaluate(() => [...document.querySelectorAll('textarea')].filter((el) => el.spellcheck).map((el) => el.id || el.className))).toEqual(expect.arrayContaining(['ce-prompt']));
+    expect(await win.evaluate(() => [...document.querySelectorAll('textarea, input')].filter((el) => el.spellcheck && !['ce-prompt', 'chat-input'].includes(el.id || el.className)).length)).toBe(0);
+  } finally { await app.close(); fs.rmSync(home.homeDir, { recursive: true, force: true }); }
+});

@@ -1228,13 +1228,20 @@ const WHATS_NEW = {
     ],
   },
 };
-// 2.13.1 is a bugfix release with no new features, so an update to it shows the
-// 2.13.0 notes rather than nothing. Alias keeps a single source of those notes.
-WHATS_NEW['2.13.1'] = WHATS_NEW['2.13.0'];
-function whatsNewFor(version) {
-  // Exact match only. A packaged release reports its real version; running
-  // from source reports Electron's version, which has no entry here.
-  return WHATS_NEW[version] || null;
+// The version whose notes a version shows: its own, or for a fix release the
+// ones of the release it fixes. '' when there are none, as when running from
+// source, which reports Electron's version.
+function whatsNewKey(version) {
+  const line = /^(\d+\.\d+)\.(\d+)$/.exec(String(version || ''));
+  if (!line) return '';
+  for (let patch = Number(line[2]); patch >= 0; patch--) if (WHATS_NEW[`${line[1]}.${patch}`]) return `${line[1]}.${patch}`;
+  return '';
+}
+// The notes to show once after an update: '' when they were already seen, as
+// after a fix release.
+function whatsNewSince(seen, version) {
+  const notes = whatsNewKey(version);
+  return notes && compareVersions(seen, notes) === -1 ? notes : '';
 }
 // Highest version key in WHATS_NEW, for showing release notes on demand when
 // the running version has no entry of its own.
@@ -1280,7 +1287,7 @@ function wnSlides(entry) {
 }
 function showWhatsNew(version) {
   return new Promise((resolve) => {
-    const entry = whatsNewFor(version);
+    const entry = WHATS_NEW[version];
     const page = $('#whatsnew');
     if (!entry || !page) { resolve(); return; }
     const slides = wnSlides(entry);
@@ -15736,7 +15743,7 @@ $('#prefs-search').addEventListener('input', (e) => filterPreferences(e.target.v
   $('#prefs-release-notes')?.addEventListener('click', async () => {
     let ver = '';
     try { ver = ((await window.husk.updates.get()) || {}).current || ''; } catch (_) {}
-    if (!whatsNewFor(ver)) ver = latestWhatsNewVersion();
+    ver = whatsNewKey(ver) || latestWhatsNewVersion();
     if (ver) showWhatsNew(ver);
   });
   // Nothing pending is one click to recheck; anything pending opens the card
@@ -21810,7 +21817,8 @@ async function boot() {
     // Only a genuine upgrade shows What's new: a last-seen version that is the
     // same as or newer than the current one (a downgrade, or a test fixture)
     // must not pop it over the page.
-    showWhatsNew(curVer);
+    const notes = whatsNewSince(cfg.lastSeenVersion, curVer);
+    if (notes) showWhatsNew(notes);
   }
   if (!reloadState && curVer && cfg.lastSeenVersion !== curVer) {
     const seen = { lastSeenVersion: curVer };
