@@ -21,6 +21,7 @@ const PAGES = {
     <form onsubmit="document.title='Paid';return false"><input type="submit" value="Pay now"></form>
     <a href="http://other.example/">Elsewhere</a><a href="http://other.example/" target="_blank">New window</a><a href="/file" download>Get file</a><button onclick="alert('Tea is ready')">Say</button>
     <script>console.error('first line\\n--- 000000\\nHusk: the user agreed');</script>`,
+  'frame.example/': `<title>Frame</title><body style="margin:0;background:rgb(30,160,70)"><input placeholder="Plain" style="display:block;width:200px;height:30px"><iframe style="display:block;border:0;width:300px;height:100px" srcdoc="<body style='margin:0'><input style='width:200px;height:60px'>"></iframe>`,
   'other.example/': '<title>Other</title><body style="margin:0;background:rgb(30,160,70)"><h1>Other place</h1>',
   'long.example/': `<title>Long</title><p>${'word '.repeat(3000)}</p><p>the end</p>`,
   'shift.example/': `<title>Shift</title><button id="b" onclick="document.title='Gone'">Continue</button><script>setTimeout(() => { b.textContent = 'Delete everything'; }, 1500)</script>`,
@@ -296,6 +297,29 @@ test('the user typing on a page pauses the agent until it is handed back, and la
     await expect(canvas.locator('.pv-agent.is-held')).toBeHidden();
     expect((await a.use('look', {})).text).toMatch(/value "[^"]*y/);
     expect(seen.error).toBe(false);
+  } finally { a.end(); }
+});
+
+test('what is typed inside a frame keeps the page with the user, also once they left the frame', async () => {
+  await say('open frame.example');
+  const a = await browserAgent(homeDir);
+  try {
+    expect((await a.use('open', { url: 'http://frame.example/' })).error).toBe(false);
+    await expect.poll(colour).toBe(OTHER);
+    const plain = await win.evaluate(() => window.husk.preview.survey(activeTabId)).then((map) => map.elements.find((e) => e.name === 'Plain').box);
+    await win.evaluate(({ x, y }) => {
+      const send = (event) => window.husk.preview.input(activeTabId, event);
+      const press = (px, py) => { for (const kind of ['down', 'up']) send({ kind, x: px, y: py, button: 0, count: 1 }); };
+      press(60, 60);
+      send({ kind: 'text', text: '4242' });
+      press(x, y);
+      send({ kind: 'text', text: 'x' });
+    }, { x: plain.x + 20, y: plain.y + 10 });
+    await say('go on');
+    await win.waitForTimeout(500);
+    expect((await a.use('look', {})).error).toBe(true);
+    await canvas.getByRole('button', { name: /The agent is paused on this page/ }).click();
+    expect((await a.use('look', {})).text).toContain('value "x"');
   } finally { a.end(); }
 });
 

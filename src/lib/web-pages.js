@@ -221,7 +221,18 @@ function createWebPages({ box, emit, confirm = async () => false, color, stub = 
       p.backAt = 0;
       if (backAt) this.handBack(p.key, backAt);
     },
-    hold(key, on) { const p = pages.get(key); if (p) { p.held = on ? 'user' : ''; if (!on && p.secret) { p.secret = false; call(p, 'secret').catch(() => {}); } emit(key, { type: 'held', on: !!on }); } },
+    hold(key, on) {
+      const p = pages.get(key);
+      if (!p) return;
+      p.held = on ? 'user' : '';
+      if (!on && p.secret) {
+        p.secret = false;
+        // Clears what the page noted so far. Typing that came meanwhile may be in it.
+        const seen = p.typed;
+        call(p, 'secret').catch(() => true).then((yes) => { if (yes && p.typed !== seen) p.secret = true; });
+      }
+      emit(key, { type: 'held', on: !!on });
+    },
     // A message to the agent hands back a page that was only typed on, never one
     // the user paused or typed something private on. at is when it was written:
     // one that waited in line says nothing of what was typed since. One that comes

@@ -8,8 +8,17 @@
 // Whether a field takes a password, a code or a card.
 function guarded(el) { return el.type === 'password' || /one-time-code|password|cc-/.test(el.autocomplete || ''); }
 
+// Whether an element holds fields of its own that cannot be looked into.
+function opaque(el) { return el.tagName === 'IFRAME' || el.tagName.includes('-'); }
+// What has the keyboard, as deep as can be seen.
+function active() {
+  let el = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement').get.call(document);
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  return el;
+}
+
 // Keeps the recent frame times, long tasks and layout shifts, and whether anything
-// was typed in a guarded field or a frame had the keyboard.
+// was typed in a guarded field, or where it cannot be told.
 function watch() {
   if (window.huskWatch) return;
   const w = window.huskWatch = { frames: [], long: [], shifts: [], refs: [] };
@@ -25,8 +34,8 @@ function watch() {
   const keep = (list, entry) => { list.push(entry); if (list.length > 2000) list.splice(0, 1000); };
   observe('longtask', (e) => keep(w.long, [e.startTime, e.duration]));
   observe('layout-shift', (e) => { if (!e.hadRecentInput) keep(w.shifts, [e.startTime, e.value]); });
-  addEventListener('beforeinput', (e) => { if (e.isTrusted && guarded(e.composedPath()[0])) w.typed = true; }, true);
-  addEventListener('blur', (e) => { if (e.target === window && document.activeElement && document.activeElement.tagName === 'IFRAME') w.typed = true; }, true);
+  addEventListener('beforeinput', (e) => { const el = e.composedPath()[0]; if (e.isTrusted && (guarded(el) || opaque(el) || !(el.isContentEditable || /^(?:INPUT|TEXTAREA)$/.test(el.tagName)))) w.typed = true; }, true);
+  addEventListener('blur', (e) => { const el = e.target === window && active(); if (el && opaque(el)) w.typed = true; }, true);
 }
 
 // What a control is called, by everything that can name it on screen.
@@ -151,10 +160,8 @@ function secret() {
   const { typed } = w;
   w.typed = false;
   if (typed) return true;
-  let el = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement').get.call(document);
-  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-  if (!el || el === document.body) return false;
-  return el.tagName === 'IFRAME' || el.tagName.includes('-') || guarded(el);
+  const el = active();
+  return !!el && el !== document.body && (opaque(el) || guarded(el));
 }
 
 // Draws the list of a menu field in the page itself, where a picture of the page
@@ -340,7 +347,8 @@ const script = (fn, ...args) => call(fn, args);
 const using = (helper, fn, ...args) => `(() => { ${helper}\nreturn ${call(fn, args)}; })()`;
 
 const CELL = 8;
+const PRIVATE = [guarded, opaque, active].join('\n');
 module.exports = {
-  watch: () => using(guarded, watch), menus: () => script(menus), read: (from) => using(`${called}\n${guarded}`, read, from), locate: (n) => using(`${called}\n${guarded}`, locate, n), focused: () => using(called, focused),
-  option: (n, text) => script(option, n, text), choose: (n, index, text) => script(choose, n, index, text), secret: () => using(guarded, secret), pointer: (at) => script(pointer, at), cursor: (x, y) => script(cursor, x, y), survey: () => using(describe, survey, CELL),
+  watch: () => using(PRIVATE, watch), menus: () => script(menus), read: (from) => using(`${called}\n${guarded}`, read, from), locate: (n) => using(`${called}\n${guarded}`, locate, n), focused: () => using(called, focused),
+  option: (n, text) => script(option, n, text), choose: (n, index, text) => script(choose, n, index, text), secret: () => using(PRIVATE, secret), pointer: (at) => script(pointer, at), cursor: (x, y) => script(cursor, x, y), survey: () => using(describe, survey, CELL),
 };

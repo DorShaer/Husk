@@ -110,6 +110,12 @@ test('typing pauses the agent, a message hands back, and private typing waits fo
   assert.equal(s.pages.held('a'), 'typing');
   s.pages.hold('a', false);
   assert.equal(s.pages.held('a'), '');
+  // Private typing right after the button is not lost with what the button clears.
+  s.pages.input('a', { kind: 'key', down: true, key: 'c' });
+  s.children[0].once('message', () => { s.children[0].answer = false; });
+  s.pages.handBack('a');
+  await soon();
+  assert.equal(s.pages.held('a'), 'typing');
   await s.pages.closeAll();
 });
 
