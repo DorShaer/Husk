@@ -848,6 +848,38 @@ const MANUAL_UPDATE_CMD = {
 // update, and at the end of the first-run flow). Bullets are trusted static
 // strings; the <strong> lead-ins are intentional markup.
 const WHATS_NEW = {
+  '2.16.0': {
+    items: [
+      {
+        title: 'A browser beside your chat',
+        body: 'Ask the agent to open a page, or open one yourself with <strong>Browser</strong>. You both see the same page: the app it is building, or a website. The agent can look, click and type while you watch, and it stops the moment you type. Websites open in a Docker container of their own, away from your files and your network. In Preferences, choose whether an agent may open pages, has to ask, or never does.',
+        media: 'assets/wn-2160-browser.webp',
+        mediaAlt: 'A chat beside the browser panel, which shows the shop page the agent just built',
+      },
+      {
+        title: 'Point at what you want changed',
+        body: 'Pick an element, box an area or draw on the page, then say what should change. The chat shows your words and a small picture, and the agent gets the details it needs to find the right place.',
+        media: 'assets/wn-2160-mark.webp',
+        mediaAlt: 'A button on the page picked out, with a note asking to make it stand out more',
+      },
+      {
+        title: 'See what still runs',
+        body: 'When a chat keeps agents or commands going after its reply, a line above the message box says so. Open it to see what each one is doing, read what a command prints, or stop one.',
+        media: 'assets/wn-2160-jobs.webp',
+        mediaAlt: 'Two agents and a command listed above the message box, with the output of the command open',
+      },
+      {
+        title: 'Everything an agent did, on one page',
+        body: 'Open any agent to read its whole run: the prompt it got, every step with its time, the files it touched and how it ended. The <strong>Changes</strong> panel now lists commits too, with the files in each.',
+        media: 'assets/wn-2160-agent.webp',
+        mediaAlt: 'The page of one agent with its prompt, a timeline of its steps, and the tools and files it used',
+      },
+      {
+        title: 'Keep going without watching',
+        body: 'When a plan limit is reached, your message waits and goes out once the limit resets. Set the effort of a model from the message box, find text in a chat with <strong>Ctrl/Cmd + F</strong>, and choose in Preferences which CLIs Husk shows. With a panel open, the sidebars fold away and slide over when you need them.',
+      },
+    ],
+  },
   '2.15.0': {
     items: [
       {
