@@ -5349,6 +5349,7 @@ function extraAgentBinDirs() {
 
 // Absolute path of a command on PATH, or null.
 function resolveOnPath(binName) {
+  if (/[\\/]/.test(String(binName)) && !path.isAbsolute(String(binName))) return null;
   if (path.isAbsolute(String(binName))) {
     try { const st = fs.statSync(binName); return st.isFile() && (process.platform === 'win32' || (st.mode & 0o111)) ? binName : null; } catch (_) { return null; }
   }
@@ -5451,8 +5452,12 @@ ipcMain.handle('clis:add', async (_e, { command: typed, label } = {}) => {
   const known = chatTransportFor(command);
   let found = { transport: known, args: [] };
   if (!known) {
-    const version = await execFileAsync(exe, ['--version'], { env, timeout: 4000, windowsHide: true }).then((r) => r.stdout, () => '');
-    found = await CustomClis.findTransport({ spawn, exe, env, cwd: os.tmpdir(), version });
+    // Asked in an empty folder of its own, so nothing lying around is read.
+    const cwd = fs.mkdtempSync(path.join(CONFIG_DIR, 'probe-'));
+    try {
+      const version = await execFileAsync(exe, ['--version'], { env, cwd, timeout: 4000, windowsHide: true }).then((r) => r.stdout, () => '');
+      found = await CustomClis.findTransport({ spawn, exe, env, cwd, version });
+    } finally { fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }); }
   }
   const entry = { command, label: CustomClis.checkName(label, command), ...found };
   config = { ...config, customClis: [...CustomClis.cleanClis(config.customClis).filter((c) => c.command !== command), entry],

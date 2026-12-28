@@ -100,4 +100,5 @@ test('what cannot be added says why, and one that cannot chat says how it opens'
   await expect(status()).toContainText('opens in its own terminal screen', { timeout: 40000 });
   await add(path.join(bin, 'plainly'));
   await expect(status()).toContainText('already added');
+  expect(fs.readdirSync(path.join(home, '.config', 'husk')).filter((f) => f.startsWith('probe-'))).toEqual([]);
 });

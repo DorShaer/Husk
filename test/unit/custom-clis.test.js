@@ -10,8 +10,9 @@ const { checkCommand, checkName, cleanClis, findTransport } = require('../../src
 const { setCustomClis, transportFor, acpArgs } = require('../../src/lib/chat-transport');
 
 test('only a program can be added, by name or full path', () => {
-  for (const ok of ['neon', 'claude-work', '/opt/work/bin/claude', 'C:\\tools\\neon.exe', ' neon ']) assert.equal(checkCommand(ok).ok, true, ok);
-  for (const bad of ['', '  ', null, 7, 'neon --acp', 'neon; ls', 'neon|x', '$(id)', '`id`', '~/bin/neon', '--acp', 'a\nb', 'x'.repeat(201)]) assert.equal(checkCommand(bad).ok, false, String(bad));
+  for (const ok of ['neon', 'claude-work', '/opt/work/bin/claude', ' neon ']) assert.equal(checkCommand(ok, 'linux').ok, true, ok);
+  assert.equal(checkCommand('C:\\tools\\neon.exe', 'win32').ok, true);
+  for (const bad of ['', '  ', null, 7, 'neon --acp', 'neon; ls', 'neon|x', '$(id)', '`id`', '~/bin/neon', '--acp', './neon', 'bin/neon', '../neon', 'C:\\neon', 'a\nb', 'x'.repeat(201)]) assert.equal(checkCommand(bad, 'linux').ok, false, String(bad));
   assert.equal(checkName('  My   CLI ', '/opt/neon'), 'My CLI');
   assert.equal(checkName('', '/opt/bin/neon'), 'neon');
 });

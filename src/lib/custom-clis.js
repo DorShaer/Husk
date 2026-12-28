@@ -3,6 +3,7 @@
 // CLIs the user added by hand: what one may be called, and which protocol it
 // speaks, found by asking the program itself.
 
+const path = require('path');
 const { createFramer, encodeLine } = require('./jsonrpc-stdio');
 const { spawnCli } = require('./spawn-cli');
 
@@ -15,7 +16,7 @@ const PROBE_BYTES = 256 * 1024;
 const ACP_STARTS = [['--acp'], ['acp'], ['--experimental-acp']];
 
 // A program name or path. Husk starts it directly, so nothing a shell would read has a place in it.
-function checkCommand(raw) {
+function checkCommand(raw, platform = process.platform) {
   const command = typeof raw === 'string' ? raw.trim() : '';
   if (!command) return { ok: false, error: 'Enter the command that starts it, such as claude-work.' };
   if (command.length > COMMAND_MAX) return { ok: false, error: `Keep the command under ${COMMAND_MAX} characters.` };
@@ -23,6 +24,8 @@ function checkCommand(raw) {
   if (/[\s\u0000-\u001f\u007f]/.test(command)) return { ok: false, error: 'Enter only the program, without spaces or options.' };
   if (command.startsWith('~')) return { ok: false, error: 'Write the full path instead of ~.' };
   if (command.startsWith('-') || !/^[\w./\\:@+-]+$/.test(command)) return { ok: false, error: 'Enter a program name or its full path. Shell aliases and shell syntax do not work here.' };
+  const { isAbsolute } = platform === 'win32' ? path.win32 : path.posix;
+  if (/[\\/]/.test(command) && !isAbsolute(command)) return { ok: false, error: 'Write the full path, or just the program name if it is on your PATH.' };
   return { ok: true, command };
 }
 
