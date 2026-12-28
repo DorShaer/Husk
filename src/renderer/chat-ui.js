@@ -490,7 +490,7 @@
     const form = el('form', 'chat-composer');
     const input = el('textarea', 'chat-input');
     input.rows = 1;
-    input.spellcheck = false;
+    input.spellcheck = true;
     input.setAttribute('autocomplete', 'off');
     const foot = el('div', 'chat-composer-foot');
     const attach = el('button', 'ce-composer-btn chat-attach');
