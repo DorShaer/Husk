@@ -36,14 +36,22 @@ function createPreviewViews({ WebContentsView, getWindow, emit, paused = () => f
 
   // Whether the page answers at all, also while it is still loading.
   const alive = async (entry, ms) => { const wc = entry.view.webContents; return !wc.getURL() || wc.isCrashed() || timed((async () => wc.mainFrame.executeJavaScript('1'))(), ms).then(() => true, (err) => err.message !== STUCK); };
-  // Ends the process of a page that is stuck, and waits until it is gone.
-  async function unstick(entry) {
+  // Ends the process of a page that is stuck, and waits until it is gone. Asked
+  // again meanwhile, it is the same end.
+  function unstick(entry) {
+    if (!entry.unsticking) entry.unsticking = endStuck(entry).finally(() => { entry.unsticking = null; });
+    return entry.unsticking;
+  }
+  async function endStuck(entry) {
     const wc = entry.view.webContents;
     if (await alive(entry, 1200) || wc.isDestroyed()) return false;
+    // 0 when it has no process any more.
+    const pid = wc.getOSProcessId();
+    if (wc.isCrashed() || !(pid > 1) || pid === process.pid) return true;
     entry.ending = true;
     const gone = new Promise((resolve) => { wc.once('render-process-gone', resolve); });
     // Killed, since a crash can take long to write its dump.
-    try { process.kill(wc.getOSProcessId(), 'SIGKILL'); } catch (_) { wc.forcefullyCrashRenderer(); }
+    try { process.kill(pid, 'SIGKILL'); } catch (_) { wc.forcefullyCrashRenderer(); }
     await Promise.race([gone, wait(15000)]);
     return true;
   }

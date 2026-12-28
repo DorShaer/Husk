@@ -496,6 +496,8 @@ test('a page that closes itself, hangs or holds unsaved changes leaves a way on'
     const stuck = await a.use('look', {});
     expect([stuck.error, stuck.text]).toEqual([true, expect.stringContaining('not answering')]);
     await canvas.getByRole('button', { name: 'Reload the page' }).click();
+    // Pressed again and again, it is still one reload, and Husk stays.
+    await win.evaluate(async () => { for (let i = 0; i < 12; i++) { window.husk.preview.go(activeTabId, 'reload'); await new Promise((r) => { setTimeout(r, 150); }); } });
     // What runs in a process that is ending is never answered.
     await expect.poll(() => Promise.race([inPage('document.title').catch(() => ''), new Promise((r) => { setTimeout(r, 1000); })]), { timeout: 25000 }).toBe('Shop');
 
