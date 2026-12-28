@@ -828,8 +828,8 @@ function createWindow() {
     }
   });
 
-  // A page is told to check spelling only when it is there to hear it.
-  mainWindow.webContents.on('did-finish-load', () => mainWindow.webContents.session.setSpellCheckerEnabled(true));
+  // A page hears about spelling only when the setting changes while it is there.
+  mainWindow.webContents.on('did-finish-load', () => { for (const on of [false, true]) mainWindow.webContents.session.setSpellCheckerEnabled(on); });
   // Right click on a marked word in the message box.
   mainWindow.webContents.on('context-menu', (_event, params) => {
     const items = spellingMenu(params, mainWindow && mainWindow.webContents);
