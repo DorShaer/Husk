@@ -975,7 +975,7 @@
       mb.type = 'button';
       mb.title = modelPrompt ? `Pick a model for ${agentName}` : state.model ? `Model: ${modelName()}. Click to switch` : 'Model. Click to pick one';
       mb.setAttribute('aria-haspopup', 'menu');
-      mb.addEventListener('click', (ev) => { ev.stopPropagation(); toggleModelMenu(mb); });
+      mb.addEventListener('click', (ev) => { ev.stopPropagation(); toggleModelMenu(); });
       meta.appendChild(mb);
       const levels = effortLevels();
       if (levels.length && !modelPrompt) {
