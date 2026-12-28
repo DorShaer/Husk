@@ -28,7 +28,7 @@ The pieces, all under `src/lib/` and unit-tested with a fake child process:
 
 ## Browser panel
 
-The Browser tab of the canvas shows one page per chat, painted by `src/renderer/preview.js`. There are two engines behind it:
+The canvas shows either the browser or the Changes, Pull request and Checks tabs. The browser shows one page per chat, painted by `src/renderer/preview.js`. There are two engines behind it:
 
 - **Local pages** are a `WebContentsView` that the main process keeps over the panel (`preview-view.js`). `app-watch.js`, `static-site.js`, `dev-script.js` and `preview-runner.js` find what a chat built and serve or start it.
 - **Websites** run in Chromium in a Docker container without a network (`docker-browser.js`). `web-pages.js` keeps one container per chat and forks `web-page.js`, which speaks the DevTools protocol and passes pictures to the panel and input back. `browser-relay.pl` runs in the container and carries the control line and the browser's connections over the container's standard input and output; `browser-line.js` is the other end and the proxy.
