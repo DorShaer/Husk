@@ -12,6 +12,7 @@ const MARKS_MAX = 10;
 const BLOCK = /\[Husk page marks:[^\n]*\nLabels: (\[[^\n]*\])\n[\s\S]*?\n\[End of Husk page marks\]/;
 
 // Characters that take no room on screen.
+// eslint-disable-next-line security/detect-unsafe-regex -- one class of single characters
 const UNSEEN = /[\u{E0000}-\u{E007F}\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu;
 
 const str = (v) => (v === null || v === undefined ? '' : String(v));

@@ -67,13 +67,16 @@ function pageHost(address) {
 // What a person typed in the address field: an address, or words to search for.
 // '' for an address that cannot be opened here.
 function typedAddress(value) {
-  const text = String(value || '').trim();
+  const text = String(value || '').trim().slice(0, URL_MAX);
   if (!text) return '';
   if (/^https?:\/\//i.test(text)) return localUrl(text) || webUrl(text);
   if (/^:\d+(?:[/?#]|$)/.test(text)) return localUrl(`http://localhost${text}`);
   if (/^(?:[a-z][a-z\d+.-]*:(?![\d\s])|[~/\\]|\.\.?[/\\]|[^/\s]+\.html?$)/i.test(text)) return '';
+  // eslint-disable-next-line security/detect-unsafe-regex -- text is cut to URL_MAX
   if (/^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|[\w-]+\.localhost)(?::\d+)?(?:[/?#]|$)/i.test(text)) return localUrl(`http://${text}`);
+  // eslint-disable-next-line security/detect-unsafe-regex -- text is cut to URL_MAX
   if (/^(?:\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])(?::\d+)?(?:[/?#]|$)/i.test(text)) return webUrl(`http://${text}`);
+  // eslint-disable-next-line security/detect-unsafe-regex -- text is cut to URL_MAX
   if (/^[^\s/?#]+(?:\.[^\s/?#.:]{2,}|:\d+|\.[^\s/?#.:]{2,}:\d+)(?:[/?#]\S*)?$/.test(text) && !/^[^/?#]+\.(?:m?js|css|json|txt|pdf|png|jpe?g|svg)$/i.test(text)) return webUrl(`https://${text}`);
   return `https://duckduckgo.com/?q=${encodeURIComponent(text.slice(0, 500))}`;
 }
@@ -81,6 +84,7 @@ function typedAddress(value) {
 const words = (text) => String(text || '').toLowerCase().slice(-TEXT_KEEP);
 // Whether a text holds a name on its own: not the end of a longer one, not a
 // person's address at it, and not the same host on another port.
+// eslint-disable-next-line security/detect-non-literal-regexp -- name is a host, escaped here
 const has = (text, name) => new RegExp(`(?:^|//|[^\\p{L}\\p{N}.@/-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}-]|\\.[\\p{L}\\p{N}]|:\\d)`, 'u').test(text);
 
 // Whether a person's message names this address: its host and port, or for a well

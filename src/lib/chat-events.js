@@ -690,6 +690,7 @@ function reduceThread(state, event) {
 // Calls to Husk's own page tools, and lookups that only load them. The panel
 // shows what they do, so the thread leaves them out.
 // The whole title has to be the tool's name, and its input only what the tool takes.
+// eslint-disable-next-line security/detect-unsafe-regex -- anchored, no part repeats
 const BROWSER_TOOL = /^(?:running: ?)?@?(?:mcp_{1,2})?husk_browser(?:__|[_./: -])(?:open|look|act)$|^(?:open|look|act) \(husk_browser(?: mcp server)?\)$/i;
 const BROWSER_INPUT = new Set(['url', 'path', 'frames', 'from', 'action', 'target', 'text', 'key', 'by']);
 function isBrowserTool(call) {
