@@ -5,7 +5,7 @@
   "main": "src/main.js",
   "license": "Elastic-2.0",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.22.2"
   },
   "author": "Dor Shaer",
   "homepage": "https://github.com/DorShaer/Husk",
@@ -45,6 +45,7 @@
   },
   "overrides": {
     "js-yaml": "^4.3.1",
+    "node-gyp@<13.0.0": "13.2.0",
     "minimatch@>=7.0.0 <11.0.8": "11.0.28",
     "semver@>=7.0.0 <7.8.6": "7.8.6",
     "tar@<8.0.2": "8.2.3"

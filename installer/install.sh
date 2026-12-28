@@ -28,12 +28,9 @@ case "$PLATFORM" in
 esac
 
 # ─── Node.js gate ──────────────────────────────────────────────────
-# Everything below (npm install, @electron/rebuild) needs Node 20.19 or newer.
-# Electron's own installer require()s an ESM-only module, which node supports by
-# default only from 20.19, so an older 20.x clears a major-only check and then
-# dies on a raw ERR_REQUIRE_ESM part-way through npm install. Check the minor too.
-NODE_MIN_MAJOR=20
-NODE_MIN_MINOR=19
+# npm install and @electron/rebuild below need the version in package.json's engines.
+NODE_MIN_MAJOR=22
+NODE_MIN_MINOR=22
 if ! command -v node >/dev/null 2>&1; then
     echo -e "\033[0;31m✗\033[0m Node.js ${NODE_MIN_MAJOR}.${NODE_MIN_MINOR}+ is required but was not found."
     dim "  Install the current LTS from https://nodejs.org"

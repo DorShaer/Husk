@@ -69,7 +69,7 @@ trap cleanup EXIT
 # ─── Preflight ─────────────────────────────────────────────────────────────
 head2 "Preflight"
 
-NODE_MIN_MAJOR=20; NODE_MIN_MINOR=19
+NODE_MIN_MAJOR=22; NODE_MIN_MINOR=22
 if ! command -v node >/dev/null 2>&1; then
     fail "Node.js ${NODE_MIN_MAJOR}.${NODE_MIN_MINOR}+ required, not found."; exit 1
 fi

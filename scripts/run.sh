@@ -9,12 +9,9 @@ cd "$(dirname "$0")/.."
 
 C_OK='\033[0;32m'; C_INFO='\033[0;36m'; C_WARN='\033[1;33m'; C_DIM='\033[2m'; C_RST='\033[0m'
 
-# Node gate: npm install and @electron/rebuild below both need 20.19 or newer.
-# Electron's installer require()s an ESM-only module, which node supports by
-# default only from 20.19, so an older 20.x passes a major-only check and then
-# fails minutes later with a raw ERR_REQUIRE_ESM trace.
-NODE_MIN_MAJOR=20
-NODE_MIN_MINOR=19
+# npm install and @electron/rebuild below need the version in package.json's engines.
+NODE_MIN_MAJOR=22
+NODE_MIN_MINOR=22
 if ! command -v node >/dev/null 2>&1; then
     echo -e "\033[0;31m✗\033[0m Node.js ${NODE_MIN_MAJOR}.${NODE_MIN_MINOR}+ is required but was not found."
     echo -e "${C_DIM}  Install the current LTS from https://nodejs.org (or: nvm install --lts)${C_RST}"

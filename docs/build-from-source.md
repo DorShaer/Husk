@@ -7,10 +7,10 @@ Step-by-step guide from a fresh clone to a running app or an installable package
 | Tool | Version | Check | Get it |
 |------|---------|-------|--------|
 | git | any recent | `git --version` | your package manager |
-| Node.js | **20.19 or newer** (22 LTS recommended) | `node --version` | https://nodejs.org or `nvm install --lts` |
+| Node.js | **22.22.2 or newer** | `node --version` | https://nodejs.org or `nvm install --lts` |
 | npm | ships with Node | `npm --version` | comes with Node |
 
-Node older than 20.19 fails mid-build with a raw `ERR_REQUIRE_ESM` trace. Check the version first.
+An older Node fails while native modules are built. Check the version first.
 
 Linux also needs the native-module toolchain for `node-pty` (skip if you have build tools already):
 
@@ -90,7 +90,7 @@ npm run test:e2e   # Playwright smoke that boots the real app
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| `ERR_REQUIRE_ESM` during `npm run dist:*` | Node older than 20.19 | upgrade Node, re-run |
+| `node-gyp` fails during `npm install` | Node older than 22.22.2 | upgrade Node, re-run |
 | Terminal pane empty, pty errors in console | `node-pty` built for the wrong ABI | `npm run rebuild` |
 | `The SUID sandbox helper binary was found, but...` | `chrome-sandbox` not setuid root | harmless; `run.sh` auto-applies `--no-sandbox`, or `sudo chown root:root node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 node_modules/electron/dist/chrome-sandbox` |
 | AppImage refuses to start | missing `libfuse2` | `sudo apt install libfuse2` |
