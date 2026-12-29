@@ -229,13 +229,17 @@
     "prefs": {
       "specs": [
         "prefs-custom-command.spec.js",
+        "custom-clis.spec.js",
         "hide-cli.spec.js"
       ],
       "tokens": [
         "pref",
         "page:prefs"
       ],
-      "paths": []
+      "paths": [
+        "src/lib/custom-clis.js",
+        "src/lib/spawn-cli.js"
+      ]
     },
     "prompts": {
       "specs": [

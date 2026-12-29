@@ -15388,9 +15388,9 @@ $('#pref-agent-vendor').addEventListener('change', syncConnectionFields);
 async function paintDefaultChatCli() {
   const select = $('#pref-default-cli');
   let agents = [];
-  try { agents = ((await window.husk.agents.detect()).agents || []).filter((agent) => agent.available); } catch (_) {}
+  try { agents = (await window.husk.agents.detect()).agents || []; } catch (_) {}
   paintCliVisibility(agents);
-  agents = agents.filter((agent) => !cliHidden(agent.command));
+  agents = agents.filter((agent) => agent.available && !cliHidden(agent.command));
   const current = cfg.agentCommand || 'claude';
   select.replaceChildren();
   if (!agents.some((agent) => agent.command === current)) agents.unshift({ command: current, label: current });
@@ -15406,12 +15406,15 @@ async function paintDefaultChatCli() {
 function paintCliVisibility(agents) {
   const list = $('#pref-cli-visibility');
   if (!list) return;
+  agents = agents.filter((a) => a.available || a.custom);
   const def = String(cfg.agentCommand || 'claude').trim().split(/\s+/)[0];
+  // One that was added and is gone from the computer stays listed, to be removed.
   list.replaceChildren(...agents.map((agent) => {
     const row = csEl('label', 'pref-row');
     const text = csEl('span', 'pref-row-text');
     text.append(csEl('span', 'pref-label', agent.label || agent.command),
-      csEl('span', 'pref-desc', agent.command === def ? 'Your default chat CLI. Pick another default to hide it.' : 'Show its chats, sessions and menu entries.'));
+      csEl('span', 'pref-desc', [agent.custom ? `${agent.command}. ${!agent.available ? 'Husk cannot find it right now.' : agent.chat ? 'Works in chat.' : 'Opens in its own terminal screen.'}` : '',
+        agent.command === def ? 'Your default chat CLI. Pick another default to hide it.' : agent.custom ? '' : 'Show its chats, sessions and menu entries.'].filter(Boolean).join(' ')));
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.dataset.cli = agent.command;
@@ -15428,10 +15431,42 @@ function paintCliVisibility(agents) {
       if (currentPage === 'sessions') sxLoad();
       prefsSaved();
     });
-    row.append(text, box);
+    if (!agent.custom) { row.append(text, box); return row; }
+    const remove = csEl('button', 'ghost-btn', 'Remove');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', `Remove ${agent.label}`);
+    remove.addEventListener('click', async (e) => {
+      e.preventDefault();
+      const res = await window.husk.agents.remove(agent.command);
+      if (res?.config) cfg = res.config;
+      await clisChanged();
+    });
+    row.append(text, remove, box);
     return row;
   }));
 }
+async function clisChanged() {
+  await refreshAgentMenu();
+  await paintDefaultChatCli();
+  prefsSaved();
+}
+$('#pref-cli-add').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const command = $('#pref-cli-add-command');
+  const name = $('#pref-cli-add-name');
+  const go = $('#pref-cli-add-go');
+  const status = $('#pref-cli-add-status');
+  const say = (text, bad) => { status.textContent = text; status.classList.toggle('is-bad', !!bad); };
+  go.disabled = true;
+  say('Asking it how it can chat...');
+  const res = await window.husk.agents.add({ command: command.value, label: name.value }).catch((err) => ({ ok: false, error: err.message }));
+  go.disabled = false;
+  if (!res.ok) { say(res.error, true); command.focus(); return; }
+  cfg = res.config;
+  command.value = ''; name.value = '';
+  say(res.chat ? `${res.label} works in chat. You can start one, or move a discussion to it.` : `${res.label} has no chat protocol Husk can use, so it opens in its own terminal screen.`);
+  await clisChanged();
+});
 // When agents may open the browser, and the isolated one websites open in.
 const BROWSER_OPEN = {
   auto: 'Pages open by themselves. A website you did not mention asks once.',
@@ -15466,7 +15501,7 @@ $('#pref-default-cli').addEventListener('change', async (e) => {
   const command = e.target.value;
   if (!command) return;
   cfg = await window.husk.config.set({ agentCommand: command });
-  window.husk.agents.detect().then((r) => paintCliVisibility((r.agents || []).filter((a) => a.available))).catch(() => {});
+  window.husk.agents.detect().then((r) => paintCliVisibility(r.agents || [])).catch(() => {});
   prefsSaved();
 });
 function bindPrefs() {

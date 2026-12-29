@@ -4465,6 +4465,7 @@ textarea.aut-goal-input:focus { outline: none; border-color: var(--accent); }
   cursor: pointer;
 }
 .chat-thought-head:hover { color: var(--text-2); }
+.chat-thought-icon { flex: none; width: 16px; height: 16px; margin-right: 2px; }
 .chat-chev { width: 12px; height: 12px; flex: 0 0 auto; transition: transform var(--motion-fast) var(--ease-out); }
 .chat-thought-head[aria-expanded="true"] .chat-chev,
 .chat-tool-head[aria-expanded="true"] .chat-chev { transform: rotate(90deg); }
@@ -18807,3 +18808,7 @@ body[data-drawer="sessions"] .chat-sessions { --drawer-from: -24px; left: 0; top
 .cc-setup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; padding: 6px 0; }
 .cc-empty .cc-setup-actions { justify-content: center; }
 .cc-setup-actions button:disabled { opacity: .6; cursor: wait; }
+
+/* Preferences: a CLI added by hand. */
+.pref-cli-add > .pref-field-group > button { flex: 0 0 auto; }
+.pref-cli-add .pref-desc.is-bad { color: var(--rose); }

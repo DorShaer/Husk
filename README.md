@@ -349,7 +349,7 @@ CI runs both jobs on every push to `main`, `development`, and `dev/**`, and on e
 
 Preferences groups settings into Workspace, Appearance, Browser, Voice & recaps, Usage & limits, Connections, and About & help. Search finds individual settings. Most preferences are stored in `~/.config/husk/config.json`; supported API keys use the operating system keychain.
 
-- **Default chat CLI** in Workspace chooses the starting CLI. The New chat menu still lets you choose a different installed CLI for each discussion. **Agent name** lives in Voice & recaps.
+- **Default chat CLI** in Workspace chooses the starting CLI. The New chat menu still lets you choose a different installed CLI for each discussion. **Add a CLI**, under CLIs, takes any other agent CLI on your computer by its command: one that speaks the Agent Client Protocol, or is Claude Code under another name, works in chat and with Move discussion, and any other opens in its own terminal screen. **Agent name** lives in Voice & recaps.
 - **Active agent profiles**: one or more agent personas applied to the next session
 - **Chat view** (`chatView`: `chat` or `terminal`): how a new chat opens, native chat or the agent's own terminal. Chat is the default for CLIs with a protocol
 - **Active project**: drives the agent's working directory so per-folder trust prompts work

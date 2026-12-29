@@ -15,7 +15,7 @@ const { parseLogRecords } = require('./lib/git-refs');
 const { attribute } = require('./lib/change-attribution');
 const { stripControls, hasControls, chatFileRef } = require('./lib/terminal-safe');
 const { agentState, isLive: agentIsLive, ACTIVE_MS: AGENT_ACTIVE_MS } = require('./lib/agent-state');
-const { transportFor: chatTransportFor, commandSessionId: chatCommandSessionId } = require('./lib/chat-transport');
+const { setCustomClis, transportFor: chatTransportFor, commandSessionId: chatCommandSessionId } = require('./lib/chat-transport');
 const { emptyThread: chatEmptyThread, reduceThread: chatReduceThread } = require('./lib/chat-events');
 
 // Husk's default zoom (see src/lib/ui-zoom.js). User-driven zoom (Ctrl/Cmd
@@ -68,6 +68,9 @@ try {
     }
   }
 } catch (_) { /* the renderer still applies the theme from config on load */ }
+
+// The window asks which protocol a CLI speaks, so it keeps the added ones too.
+const heard = (config) => { setCustomClis(config && config.customClis); return config; };
 
 contextBridge.exposeInMainWorld('husk', {
   diag: { longtask: (info) => ipcRenderer.send('diag:longtask', info) },
@@ -212,9 +215,9 @@ contextBridge.exposeInMainWorld('husk', {
     isDeletable: (s) => { try { return sessionView.isDeletable(s); } catch (_) { return false; } },
   },
   config: {
-    get: () => ipcRenderer.invoke('config:get'),
+    get: () => ipcRenderer.invoke('config:get').then(heard),
     recovery: () => ipcRenderer.invoke('config:recovery'),
-    set: (partial) => ipcRenderer.invoke('config:set', partial),
+    set: (partial) => ipcRenderer.invoke('config:set', partial).then(heard),
   },
   models: {
     list: (opts) => ipcRenderer.invoke('models:list', opts || {}),   // opts.command targets a specific vendor
@@ -378,6 +381,9 @@ contextBridge.exposeInMainWorld('husk', {
     // How long work may go without writing before it no longer reads as working.
     activeMs: AGENT_ACTIVE_MS,
     detect: () => ipcRenderer.invoke('agents:detect'),
+    // A CLI Husk does not know. Both answer with the config as it is then.
+    add: (cli) => ipcRenderer.invoke('clis:add', cli || {}).then((r) => { if (r && r.config) heard(r.config); return r; }),
+    remove: (command) => ipcRenderer.invoke('clis:remove', { command }).then((r) => { if (r && r.config) heard(r.config); return r; }),
     install: (id) => ipcRenderer.invoke('agents:install', { id }),
     authCommand: (command, verb) => ipcRenderer.invoke('agents:authCommand', { command, verb }),
     onInstallProgress: (cb) => ipcRenderer.on('agents:install:progress', (_e, p) => cb(p)),
