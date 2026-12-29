@@ -15450,6 +15450,7 @@ async function clisChanged() {
   await paintDefaultChatCli();
   prefsSaved();
 }
+let doubtedCli = '';
 $('#pref-cli-add').addEventListener('submit', async (e) => {
   e.preventDefault();
   const command = $('#pref-cli-add-command');
@@ -15459,8 +15460,11 @@ $('#pref-cli-add').addEventListener('submit', async (e) => {
   const say = (text, bad) => { status.textContent = text; status.classList.toggle('is-bad', !!bad); };
   go.disabled = true;
   say('Asking it how it can chat...');
-  const res = await window.husk.agents.add({ command: command.value, label: name.value }).catch((err) => ({ ok: false, error: err.message }));
+  // A second Add of a program Husk doubted keeps it.
+  const anyway = doubtedCli === command.value.trim();
+  const res = await window.husk.agents.add({ command: command.value, label: name.value, anyway }).catch((err) => ({ ok: false, error: err.message }));
   go.disabled = false;
+  doubtedCli = res.quits ? command.value.trim() : '';
   if (!res.ok) { say(res.error, true); command.focus(); return; }
   cfg = res.config;
   command.value = ''; name.value = '';

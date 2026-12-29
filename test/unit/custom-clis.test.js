@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { checkCommand, checkName, cleanClis, findTransport } = require('../../src/lib/custom-clis');
+const { checkCommand, checkName, cleanClis, findTransport, endsAtOnce } = require('../../src/lib/custom-clis');
 const { setCustomClis, transportFor, acpArgs } = require('../../src/lib/chat-transport');
 
 test('only a program can be added, by name or full path', () => {
@@ -41,4 +41,14 @@ test('a program is asked how it can be talked to', { skip: process.platform === 
   assert.deepEqual(await find(make('odd', "process.stdin.once('data', () => console.log(JSON.stringify({ id: 1, error: {} })));")), { transport: null, args: [] });
   assert.deepEqual(await find('/none', '2.1.0 (Claude Code)'), { transport: 'claude', args: [] });
   fs.rmSync(dir, { recursive: true });
+});
+
+test('a program that ends at once is told from one that stays', async () => {
+  const term = (after) => ({ killed: 0, onExit(fn) { if (after !== null) setTimeout(fn, after); }, kill() { this.killed++; } });
+  const gone = term(5);
+  assert.equal(await endsAtOnce({ open: () => gone, ms: 60 }), true);
+  const stays = term(null);
+  assert.equal(await endsAtOnce({ open: () => stays, ms: 30 }), false);
+  assert.equal(stays.killed, 1);
+  assert.equal(await endsAtOnce({ open: () => { throw new Error('no terminal here'); }, ms: 30 }), false);
 });

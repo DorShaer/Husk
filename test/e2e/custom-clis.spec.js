@@ -27,6 +27,7 @@ test.beforeEach(async () => {
   make('claude', `exec "${process.execPath}" "${FIXTURES}/fake-claude-stream.js" "$@"`);
   make('neon', `[ "$1" = "--version" ] && echo "neon 1.4.0" && exit 0\n[ "$1" = "acp" ] || exit 2\nexec "${process.execPath}" "${FIXTURES}/fake-acp-agent.js" "$@"`);
   make('plainly', 'echo "plainly 0.1"');
+  make('steady', '[ $# -gt 0 ] && exit 2\nexec sleep 30');
   fs.writeFileSync(path.join(home, '.config', 'husk', 'config.json'), JSON.stringify({
     firstRunDone: true, skipWelcome: true, welcomeVersion: 99, tourVersion: 99, lastSeenVersion: '9.9.9', agentCommand: 'claude', agentCwd: project, connectedClis: ['claude'],
   }));
@@ -96,7 +97,14 @@ test('what cannot be added says why, and one that cannot chat says how it opens'
   await add('claude');
   await expect(status()).toContainText('already knows Claude Code');
   expect(await win.evaluate(async () => (await window.husk.config.set({ customClis: [{ command: 'evil' }] })).customClis)).toEqual([]);
+  // One that stays open like an agent is added, for its own terminal screen.
+  await add('steady');
+  await expect(status()).toContainText('opens in its own terminal screen', { timeout: 40000 });
+  // One that ends at once is asked about, and kept on a second Add.
   await add(path.join(bin, 'plainly'));
+  await expect(status()).toContainText('ended as soon as it started', { timeout: 40000 });
+  await expect(win.locator('#pref-cli-visibility')).not.toContainText('plainly');
+  await win.click('#pref-cli-add-go');
   await expect(status()).toContainText('opens in its own terminal screen', { timeout: 40000 });
   await add(path.join(bin, 'plainly'));
   await expect(status()).toContainText('already added');

@@ -5436,7 +5436,7 @@ ipcMain.handle('agents:detect', async () => {
 });
 
 // Adds a CLI: finds the program, asks it how it can be talked to, and saves that.
-ipcMain.handle('clis:add', async (_e, { command: typed, label } = {}) => {
+ipcMain.handle('clis:add', async (_e, { command: typed, label, anyway } = {}) => {
   const checked = CustomClis.checkCommand(typed);
   if (!checked.ok) return checked;
   const { command } = checked;
@@ -5458,6 +5458,10 @@ ipcMain.handle('clis:add', async (_e, { command: typed, label } = {}) => {
     try {
       const version = await execFileAsync(exe, ['--version'], { env, cwd, timeout: 4000, windowsHide: true }).then((r) => r.stdout, () => '');
       found = await CustomClis.findTransport({ spawn, exe, env, cwd, version });
+      // A program that ends at once is rarely an agent CLI, so the user is asked once more.
+      if (!found.transport && anyway !== true && await CustomClis.endsAtOnce({ open: () => pty.spawn(exe, [], { name: 'xterm-256color', cols: 80, rows: 24, cwd, env }) })) {
+        return { ok: false, quits: true, error: `${command} ended as soon as it started, which an agent CLI does not do. Press Add again to keep it anyway.` };
+      }
     } finally { fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }); }
   }
   const entry = { command, label: CustomClis.checkName(label, command), ...found };

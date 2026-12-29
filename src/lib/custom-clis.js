@@ -12,6 +12,7 @@ const NAME_MAX = 40;
 const COMMAND_MAX = 200;
 const PROBE_MS = 8000;
 const PROBE_BYTES = 256 * 1024;
+const STAYS_MS = 1500;
 // How agents are started as an Agent Client Protocol server, most common first.
 const ACP_STARTS = [['--acp'], ['acp'], ['--experimental-acp']];
 
@@ -79,4 +80,23 @@ async function findTransport({ spawn, exe, env, cwd, version = '', ms }) {
   return { transport: null, args: [] };
 }
 
-module.exports = { MAX, checkCommand, checkName, cleanClis, findTransport };
+// Whether a program ends by itself soon after it starts in a terminal. An agent
+// CLI stays and waits for its user. open() starts it and gives { onExit, kill };
+// when it cannot be started here, nothing is said against it.
+function endsAtOnce({ open, ms = STAYS_MS }) {
+  return new Promise((resolve) => {
+    let term = null;
+    let over = false;
+    const done = (yes) => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      try { if (term) term.kill(); } catch (_) {}
+      resolve(yes);
+    };
+    const timer = setTimeout(() => done(false), ms);
+    try { term = open(); term.onExit(() => done(true)); } catch (_) { done(false); }
+  });
+}
+
+module.exports = { MAX, checkCommand, checkName, cleanClis, findTransport, endsAtOnce };

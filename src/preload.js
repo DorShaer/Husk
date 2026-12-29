@@ -381,7 +381,7 @@ contextBridge.exposeInMainWorld('husk', {
     // How long work may go without writing before it no longer reads as working.
     activeMs: AGENT_ACTIVE_MS,
     detect: () => ipcRenderer.invoke('agents:detect'),
-    // A CLI Husk does not know. Both answer with the config as it is then.
+    // A CLI Husk does not know: { command, label, anyway }. Both answer with the config as it is then.
     add: (cli) => ipcRenderer.invoke('clis:add', cli || {}).then((r) => { if (r && r.config) heard(r.config); return r; }),
     remove: (command) => ipcRenderer.invoke('clis:remove', { command }).then((r) => { if (r && r.config) heard(r.config); return r; }),
     install: (id) => ipcRenderer.invoke('agents:install', { id }),
