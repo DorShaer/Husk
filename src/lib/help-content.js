@@ -10,7 +10,7 @@
       title: 'Getting started with Husk',
       intro: 'A home for your CLI agents. These instructions are included with this version of Husk.',
       sections: [
-        { title: 'Start a conversation', text: 'Choose New in the Sessions column, then choose a CLI. Type in the composer and press Enter. Use the model chip to choose a model that your CLI supports.' },
+        { title: 'Start a conversation', text: 'Choose the + beside the chat tabs, then choose a CLI. Type in the composer and press Enter. Use the model chip to choose a model that your CLI supports.' },
         { title: 'Keep your work together', text: 'Open a saved conversation from Sessions to continue it. Pin a folder in Projects so your chat, Files and Source control use the same workspace. The folder chip names the folder a chat is using.' },
         { title: 'While the agent works', text: 'Enter queues another message while a reply is running. Permission and question cards explain what needs your answer. Restart agent keeps the visible conversation and offers to wait for the reply to finish.' },
         { title: 'Files, tools and automation', text: 'Attach files or paste images in the composer. Skills and MCP manage the tools available to your agents. Workflows connect steps into a run; Autopilot runs a goal with the limits you choose.' },

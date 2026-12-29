@@ -75,7 +75,7 @@ test('a line stands over the message box for as long as something runs', async (
   await expect(strip.locator('.chat-jobs-time')).toHaveText(/^\d+s$/);
   // The rest of the window knows the chat is not idle.
   await expect(win.locator('#tcs-state')).toHaveText('2 agents and 1 command running');
-  await expect(win.locator('.cs-card[data-state="running"] .cs-card-state')).toHaveText('3 jobs running');
+  await expect(win.locator('.cs-card[data-state="running"] .cs-card-bars')).toHaveAttribute('title', '3 jobs running');
 
   await open();
   await expect(strip.locator('.chat-job')).toHaveCount(3);
@@ -261,6 +261,10 @@ test('a picture the agent looks at shows in the thread, large on a click, and ca
   // One that is gone, or is no picture, leaves the line as it is.
   fs.writeFileSync(path.join(homeDir, 'not.png'), 'words');
   read('r2', path.join(homeDir, 'not.png'));
+  // Two calls in a row fold into one line once nothing is running; pressing it shows them.
+  await expect(pane.locator('.chat-run-what')).toHaveText('2 steps');
+  await expect(pane.locator('.chat-tool').first()).toBeHidden();
+  await pane.locator('.chat-run-sum').click();
   await expect(pane.locator('.chat-tool', { hasText: 'not.png' })).toBeVisible();
   await expect(pane.locator('.chat-tool-picture')).toHaveCount(1);
 });

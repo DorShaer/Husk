@@ -23,7 +23,7 @@ test('the new chat menu names CLIs and the composer continues a discussion with 
     await win.waitForLoadState('domcontentloaded');
     await win.waitForFunction(() => window.husk && document.querySelector('.chat-pane.show .chat-input'));
     await win.evaluate(() => document.querySelectorAll('.modal').forEach((m) => { m.hidden = true; }));
-    await win.locator('#cs-new').click();
+    await win.locator('.chat-tab-new').click();
     await expect(win.locator('#new-tab-menu [data-cmd="gemini"]')).toContainText('New chat with');
     await expect(win.locator('#new-tab-menu [data-cmd="kiro-cli"]')).toContainText('New chat with');
     await win.keyboard.press('Escape');

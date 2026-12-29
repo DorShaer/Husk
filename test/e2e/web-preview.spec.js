@@ -297,7 +297,9 @@ test('an app the agent starts opens beside the chat, and its errors join the mes
   await expect.poll(shown).toEqual([`${base}/`]);
   await expect(win.locator('#btn-preview')).toHaveAttribute('aria-pressed', 'true');
   await expect(canvas.locator('.pv-errs')).toHaveText('1');
-  const sent = await pane.locator('.chat-item-user').count();
+  // Both messages are in the thread before they are counted.
+  await expect(pane.locator('.chat-item-user')).toHaveCount(2);
+  const sent = 2;
   await canvas.locator('.pv-errs').click();
   await expect(pane.locator('.chat-attach-strip .chat-mark-name')).toHaveText('1 page error');
   await expect(pane.locator('.chat-input')).toHaveValue('');

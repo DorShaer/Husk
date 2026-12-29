@@ -23,6 +23,7 @@ Out of scope:
 
 - A user account on the machine that has already been taken over by someone else.
 - Mitigating malicious agent CLIs the user explicitly configures and runs.
+- A program the user adds as a CLI in Preferences. It runs with the user's own rights, as it would from their terminal. Adding one takes the user's own action in Preferences; a way to add or change one without that action is in scope.
 - Network-level threats against the agent or the MCP servers it talks to.
 
 ## What Husk does

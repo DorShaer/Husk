@@ -38,6 +38,7 @@ const { resolveInside, isInside, realParentInside, realPathInside, isRemotePath 
 const { openCommand: bgOpenCommand, controlArgs: bgControlArgs, controlFailure: bgControlFailure } = require('./lib/bg-agent-open');
 const { isLive: agentIsLive, settle: agentSettle, waitingOn: agentWaitingOn, displayNeeds: agentDisplayNeeds } = require('./lib/agent-state');
 const { createChatRuntime } = require('./lib/chat-runtime');
+const { createChatImages } = require('./lib/chat-images');
 const UsageMonitor = require('./lib/usage-monitor');
 const { createBrain, FILE_MAX_BYTES: BRAIN_FILE_MAX_BYTES, withoutContext: withoutBrainContext } = require('./lib/brain');
 const ConfigSecrets = require('./lib/config-secrets');
@@ -864,14 +865,38 @@ function createWindow() {
 
 // SIGKILL one session's whole process group, so `script` + agent (and any
 // children) die together. Killing an already-dead group is a no-op.
+const reaping = new Map(); // pid -> ends it at once
 function reapPid(pid) {
-  if (!pid) return;
+  if (!pid || reaping.has(pid)) return;
   try { process.kill(-pid, 'SIGTERM'); } catch (_) {}
   try { process.kill(pid, 'SIGTERM'); } catch (_) {}
-  setTimeout(() => {
+  const now = () => {
+    clearTimeout(timer);
+    reaping.delete(pid);
     try { process.kill(-pid, 'SIGKILL'); } catch (_) {}
     try { process.kill(pid, 'SIGKILL'); } catch (_) {}
-  }, 250).unref();
+  };
+  const timer = setTimeout(now, 250);
+  timer.unref();
+  reaping.set(pid, now);
+}
+const groupThere = (pid) => { try { process.kill(-pid, 0); return true; } catch (_) { return false; } };
+// Ends at once whatever was asked to end, since no timer runs once Husk is gone.
+function reapNow() {
+  for (const now of [...reaping.values()]) now();
+  try { if (typeof chatRuntime !== 'undefined' && chatRuntime) chatRuntime.reap(); } catch (_) {}
+}
+// Leaves once the agents are gone: they get a moment to end by themselves.
+const LEAVE_MS = 400;
+function leave() {
+  const since = Date.now();
+  const check = () => {
+    const left = [...reaping.keys()].some(groupThere) || (typeof chatRuntime !== 'undefined' && chatRuntime && chatRuntime.ending() > 0);
+    if (left && Date.now() - since < LEAVE_MS) { setTimeout(check, 20); return; }
+    reapNow();
+    app.exit(0);
+  };
+  check();
 }
 
 function killSession(s) {
@@ -1777,7 +1802,9 @@ ipcMain.handle('usage:get', () => {
   return { plan, daily: readDailyUsage() };
 });
 
+const chatImages = createChatImages();
 const chatRuntime = createChatRuntime({
+  keepImage: chatImages.keep,
   spawn: require('child_process').spawn,
   buildEnv: chatEnv,
   resolveExe: resolveAgentExe,
@@ -2093,6 +2120,8 @@ async function signedOutMessage(command) {
   return `${cli} is not signed in. Open a chat with ${cli} and type /login to sign in, then try again.`;
 }
 ipcMain.handle('chat:list', () => ({ ok: true, sessions: chatRuntime.list().map((c) => ({ ...c, connection: c.transport === 'openai' ? 'endpoint' : 'cli' })) }));
+// A picture sent in a chat, as a data URL, or null once it is no longer held.
+ipcMain.handle('chat:sentImage', (_e, id) => chatImages.get(id));
 // chat:history reads a past session's on-disk log and returns it as chat
 // events, so a resumed session opens in Chat view with its conversation
 // already on screen. Paths are built here from validated ids, never taken
@@ -2150,7 +2179,7 @@ function readSessionHistory({ agent, sessionId, cwd, tailBytes = HISTORY_TAIL_BY
       const nl = raw.indexOf('\n');
       raw = nl === -1 ? '' : raw.slice(nl + 1);
     }
-    const events = transcriptToEvents(a, raw);
+    const events = transcriptToEvents(a, raw, { keepImage: chatImages.keep });
     if (truncated) events.unshift({ type: 'status', text: 'Earlier messages in this session are not shown.' });
     return { ok: true, agent: a, events, truncated };
   } catch (err) {
@@ -4486,29 +4515,6 @@ ipcMain.handle('autopilot:revert', (_e, payload = {}) => {
     : res;
 });
 
-// The renderer's terminal snapshot parser reports the agent's own cumulative
-// token count here (claude prints "↓ 1.5k tokens" in its status line). It
-// overrides the meter's chars/4 estimate and drives cap firing.
-ipcMain.handle('autopilot:reportTokens', (_e, payload = {}) => {
-  const runId = String(payload && payload.runId || '').trim();
-  let rid = runId;
-  if (!rid) {
-    if (runs.size !== 1) {
-      return { ok: false, error: runs.size ? 'runId required when multiple runs are active' : 'no active run' };
-    }
-    rid = [...runs.keys()][0];
-  }
-  const r = runs.get(rid);
-  if (!r) return { ok: false, error: 'run not found' };
-  const n = Number(payload && payload.tokens);
-  if (!Number.isFinite(n) || n < 0) return { ok: false };
-  try { r.runner.setReportedTokens(n); } catch (_) {}
-  // Re-broadcast budget so the rings update immediately to the new
-  // authoritative number instead of waiting for the next 1s tick.
-  if (mainWindow) mainWindow.webContents.send('autopilot:budget', { runId: rid, ...r.runner.budgetState() });
-  return { ok: true };
-});
-
 // History of past autopilot runs in the active project. Scans the
 // per-session manifests under the autopilot storage dir, returns
 // the most recent N. Each session manifest carries workspaceRoot;
@@ -5435,7 +5441,7 @@ ipcMain.handle('agents:detect', async () => {
 });
 
 // Adds a CLI: finds the program, asks it how it can be talked to, and saves that.
-ipcMain.handle('clis:add', async (_e, { command: typed, label } = {}) => {
+ipcMain.handle('clis:add', async (_e, { command: typed, label, anyway } = {}) => {
   const checked = CustomClis.checkCommand(typed);
   if (!checked.ok) return checked;
   const { command } = checked;
@@ -5457,6 +5463,10 @@ ipcMain.handle('clis:add', async (_e, { command: typed, label } = {}) => {
     try {
       const version = await execFileAsync(exe, ['--version'], { env, cwd, timeout: 4000, windowsHide: true }).then((r) => r.stdout, () => '');
       found = await CustomClis.findTransport({ spawn, exe, env, cwd, version });
+      // A program that ends at once is rarely an agent CLI, so the user is asked once more.
+      if (!found.transport && anyway !== true && await CustomClis.endsAtOnce({ open: () => pty.spawn(exe, [], { name: 'xterm-256color', cols: 80, rows: 24, cwd, env }) })) {
+        return { ok: false, quits: true, error: `${command} ended as soon as it started, which an agent CLI does not do. Press Add again to keep it anyway.` };
+      }
     } finally { fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }); }
   }
   const entry = { command, label: CustomClis.checkName(label, command), ...found };
@@ -5769,6 +5779,7 @@ async function gitSummary(cwd) {
       { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 2500 });
     const lines = out.split('\n');
     let branch = '';
+    let upstream = '';
     let ahead = 0;
     let behind = 0;
     let dirty = 0;
@@ -5778,13 +5789,14 @@ async function gitSummary(cwd) {
         // "## main...origin/main [ahead 2, behind 1]" or "## HEAD (no branch)"
         const head = ln.slice(3);
         branch = head.split(/\.\.\.| \(|\s\[/)[0].trim();
+        upstream = ((/\.\.\.(\S+)/.exec(head) || [])[1] || '').replace(/^[^/]+\//, '');
         const am = head.match(/ahead (\d+)/); if (am) ahead = Number(am[1]);
         const bm = head.match(/behind (\d+)/); if (bm) behind = Number(bm[1]);
       } else {
         dirty += 1;
       }
     }
-    return { isRepo: true, branch, ahead, behind, dirty };
+    return { isRepo: true, branch, upstream, ahead, behind, dirty };
   } catch (_) { return { isRepo: true, branch: '', ahead: 0, behind: 0, dirty: 0 }; }
 }
 
@@ -7666,23 +7678,6 @@ ipcMain.handle('workflows:consent', (_e, payload = {}) => {
   return { ok: true, consentedAt: row.consentedAt, sidecar: row };
 });
 
-// Rebinding the directory. Changing it clears nothing: consent was given to a
-// set of prompts, not to a folder, and the folder is named in the run header
-// before the first step spawns either way.
-ipcMain.handle('workflows:bindCwd', (_e, payload = {}) => {
-  const p = (payload && typeof payload === 'object') ? payload : {};
-  const row = sidecarFor(p.workflowId);
-  if (!row) return wfxRefuse('no-sidecar', 'that workflow did not come from a file', null, 'bind');
-  const cwd = (typeof p.cwd === 'string' && p.cwd) ? path.resolve(p.cwd) : null;
-  if (!cwd) return wfxRefuse('cwd-required', 'pick a directory', null, 'bind');
-  const dirFacts = wfxDirFacts(cwd);
-  if (dirFacts.cwdIsHome) return wfxRefuse('cwd-is-home', 'Husk will not bind an imported workflow to your home directory', cwd, 'bind');
-  if (!dirFacts.cwdIsDir) return wfxRefuse('cwd-not-a-directory', 'that path is not a directory', cwd, 'bind');
-  row.boundCwd = cwd;
-  writeSidecar(row);
-  return { ok: true, boundCwd: cwd, sidecar: row };
-});
-
 // ─── IPC: receipts ───────────────────────────────────────────────────────────
 
 // The local run figures for every saved workflow, keyed on workflow id, in one
@@ -9372,18 +9367,6 @@ ipcMain.handle('profiles:deactivate', (_e, id) => {
   const active = getActiveIds().filter((a) => a !== id);
   writeActiveIds(active);
   return { ok: true, activeIds: active };
-});
-
-ipcMain.handle('profiles:deactivateAll', () => {
-  writeActiveIds([]);
-  return { ok: true, activeIds: [] };
-});
-
-// Select every profile (bulk).
-ipcMain.handle('profiles:activateAll', () => {
-  const ids = getProfiles().map((p) => p.id).filter(Boolean);
-  writeActiveIds(ids);
-  return { ok: true, activeIds: ids };
 });
 
 // Replaces the active set in one write. The renderer computes the target set,
@@ -13483,7 +13466,7 @@ app.on('before-quit', closeAllPreviews);
 app.on('will-quit', (event) => {
   if (!pagesEnding) return;
   event.preventDefault();
-  pagesEnding.finally(() => app.exit(0));
+  pagesEnding.finally(leave);
 });
 
 // Whether an address a chat mentioned answers, and whether what it serves is a
@@ -13948,7 +13931,7 @@ if (!gotLock) {
     // Exit hard. app.quit()'s graceful teardown waits for the GPU and renderer
     // processes to exit, which on a real compositor can hang and leave the main
     // process alive with no window. app.exit() terminates immediately.
-    if (pagesEnding) pagesEnding.finally(() => app.exit(0)); else app.exit(0);
+    if (pagesEnding) pagesEnding.finally(leave); else leave();
   });
   app.on('before-quit', () => { killPtyTree(); stopStatuslineRefresh(); stopUsageRefresh(); stopAutoUpdater(); });
   app.on('will-quit', () => { killPtyTree(); });
@@ -13956,5 +13939,5 @@ if (!gotLock) {
   process.on('SIGINT',  () => { killPtyTree(); app.quit(); });
   process.on('SIGTERM', () => { killPtyTree(); app.quit(); });
   process.on('SIGHUP',  () => { killPtyTree(); app.quit(); });
-  process.on('exit',    () => { killPtyTree(); });
+  process.on('exit',    () => { killPtyTree(); reapNow(); });
 }

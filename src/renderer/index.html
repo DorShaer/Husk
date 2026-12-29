@@ -513,6 +513,7 @@
         <div class="topbar-chatstat" id="topbar-chatstat" data-state="starting" hidden>
           <span class="tcs-main" id="tcs-main">
             <span class="tcs-dot" aria-hidden="true"></span>
+            <span class="working-bars tcs-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
             <span class="tcs-id">
               <span class="tcs-cli" id="tcs-cli"></span>
               <span class="tcs-model" id="tcs-model" hidden></span>
@@ -585,15 +586,6 @@
     <main id="main">
       <aside id="rail" class="rail">
         <div id="rail-resize" class="left-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize navigation sidebar" title="Drag to resize, double-click to reset"></div>
-
-        <!-- Sidebar collapse / expand. -->
-        <div class="rail-top">
-          <button class="rail-toggle-btn" id="rail-toggle" title="Toggle sidebar" aria-label="Toggle sidebar">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M15 18l-6-6 6-6"/>
-            </svg>
-          </button>
-        </div>
 
         <!-- Scrollable middle. The nav and lists scroll here on a short window
              so the tool selector and Preferences below stay pinned and visible. -->
@@ -716,33 +708,10 @@
           <aside class="chat-sessions" id="chat-sessions" aria-label="Sessions">
             <div id="sessions-resize" class="left-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize sessions column" title="Drag to resize, double-click to reset"></div>
             <div class="cs-head">
-              <button type="button" class="cs-icon-btn" id="cs-collapse" title="Hide the sessions column" aria-label="Hide the sessions column">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
-              </button>
               <span class="cs-title">Sessions</span>
-              <button type="button" class="cs-icon-btn" id="cs-kebab" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="false">
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5.5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="18.5" r="1.7"/></svg>
-              </button>
-              <div class="cs-new" role="group" aria-label="New chat">
-                <button type="button" class="cs-new-main" id="cs-new" title="New chat with the current agent">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-                  <span>New</span>
-                </button>
-                <button type="button" class="cs-new-caret" id="cs-new-caret" title="New chat with another agent" aria-label="New chat with another agent" aria-haspopup="menu" aria-expanded="false">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-                </button>
-              </div>
-              <div class="cs-menu" id="cs-agent-menu" role="menu" hidden></div>
-              <div class="cs-menu cs-menu-kebab" id="cs-kebab-menu" role="menu" hidden>
-                <button type="button" class="cs-menu-item" role="menuitem" data-act="all">Open the Sessions page</button>
-                <button type="button" class="cs-menu-item" role="menuitem" data-act="refresh">Refresh</button>
-                <button type="button" class="cs-menu-item" role="menuitem" data-act="hide">Hide this column</button>
-              </div>
+              <input type="text" id="cs-q" placeholder="Search sessions" spellcheck="false" autocomplete="off" aria-label="Search sessions" hidden />
+              <button type="button" class="cs-icon-btn" id="cs-find" title="Search sessions" aria-label="Search sessions"></button>
             </div>
-            <label class="cs-search">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
-              <input type="search" id="cs-q" placeholder="Search sessions..." spellcheck="false" autocomplete="off" aria-label="Search sessions" />
-            </label>
             <div class="cs-list" id="cs-list"></div>
           </aside>
           <div class="chat-main">
@@ -2868,7 +2837,6 @@
                   <div class="fx-preview-meta" id="fx-preview-meta"></div>
                   <div class="fx-preview-actions">
                     <button class="fx-act" id="fx-act-mention" title="Send this file's path to the agent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12H5.2L4 17.2z"/></svg>Mention</button>
-                    <button class="fx-act" id="fx-act-context" title="Add to the agent's context list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Context</button>
                     <button class="fx-act" id="fx-act-diff" title="Toggle git diff" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v3a6 6 0 0 1-6 6h-1"/></svg>Diff</button>
                     <button class="fx-act fx-act-save" id="fx-act-save" title="Save (Ctrl+S)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>Save</button>
                     <button class="fx-act" id="fx-act-revert" title="Discard unsaved edits" hidden>Revert</button>
@@ -2930,7 +2898,7 @@
 </label><label class="pref-row">
 <span class="pref-row-text"><span class="pref-label">Transcript retention (days)</span><span class="pref-desc">Keep local chat transcripts for continuing discussions. Zero keeps them until removed.</span></span>
 <input aria-label="Transcript retention in days" id="pref-transcript-days" inputmode="numeric" maxlength="4" type="text"/>
-</label></section><section class="pref-card"><div class="pref-card-title">Panels &amp; navigation</div><p class="pref-card-intro">Keep the information you use close to the conversation. Narrow windows fold panels to make room.</p><label class="pref-row"><span class="pref-row-text"><span class="pref-label">Show the Sessions column</span><span class="pref-desc">Keep open chats and conversation history beside the thread.</span></span><input id="pref-sessions-column" type="checkbox"/></label><label class="pref-row"><span class="pref-row-text"><span class="pref-label">Show the status panel</span><span class="pref-desc">Show session details on the right when the window has enough room.</span></span><input id="pref-status-panel" type="checkbox"/></label><label class="pref-row">
+</label></section><section class="pref-card"><div class="pref-card-title">Panels &amp; navigation</div><p class="pref-card-intro">Keep the information you use close to the conversation. Narrow windows fold panels to make room.</p><label class="pref-row">
 <span class="pref-row-text">
 <span class="pref-label">Expand navigation outside chat</span>
 <span class="pref-desc">Show page names in the navigation rail. Chat keeps a compact rail when Sessions is open.</span>
@@ -3292,20 +3260,7 @@
 
       <aside id="status-panel">
         <div id="status-resize" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" title="Drag to resize, double-click to reset"></div>
-        <div class="sp-head" role="tablist" aria-label="Session panel">
-          <button class="sp-tab is-active" id="sp-tab-status" type="button" role="tab" data-pane="status" aria-selected="true" aria-controls="sp-content">Status</button>
-          <button class="sp-tab" id="sp-tab-work" type="button" role="tab" data-pane="work" aria-selected="false" aria-controls="sp-pane-work">Context</button>
-        </div>
-        <div class="sp-panes">
-          <div id="sp-content" class="sp-pane sp-content is-active" role="tabpanel" data-pane="status" aria-labelledby="sp-tab-status"></div>
-          <div class="sp-pane" id="sp-pane-work" role="tabpanel" data-pane="work" aria-labelledby="sp-tab-work"></div>
-        </div>
-        <div class="sp-foot" id="sp-foot">
-          <button class="ghost-btn sp-foot-btn" id="btn-context-add" type="button" title="Share a file with the agent">
-            <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            <span class="btn-label">Add a file to this chat</span>
-          </button>
-        </div>
+        <div id="sp-content" class="sp-content"></div>
       </aside>
 
       <aside id="detail-panel" class="detail-panel" hidden>
@@ -4287,6 +4242,8 @@ Write the smallest patch that makes that one assertion pass. Touch no other file
     <script src="sc-page.js"></script>
     <script src="../lib/themes.js"></script>
     <script src="../lib/chat-events.js"></script>
+    <script src="../lib/tool-steps.js"></script>
+    <script src="../lib/usage-pace.js"></script>
     <script src="../lib/usage-monitor.js"></script>
     <script src="../lib/turn-changes.js"></script>
     <script src="../lib/preview-url.js"></script>
@@ -4300,6 +4257,7 @@ Write the smallest patch that makes that one assertion pass. Touch no other file
     <script src="../lib/terminal-ready.js"></script>
     <script src="model-picker.js"></script>
     <script src="find-bar.js"></script>
+    <script src="working-bars.js"></script>
     <script src="chat-jobs.js"></script>
     <script src="chat-ui.js"></script>
     <script src="../lib/agent-branches.js"></script>

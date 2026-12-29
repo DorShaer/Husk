@@ -37,6 +37,7 @@ function harness(options = {}) {
     platform: 'win32',
     controlTimeoutMs: 50,
     recordPrompt: options.recordPrompt,
+    keepImage: options.keepImage,
   });
   return { rt, spawned, events, exits, children };
 }
@@ -413,6 +414,13 @@ test('on Windows a .cmd shim runs through the command interpreter', async () => 
   const rt2 = createChatRuntime({ spawn: (exe, args, opts) => { plain.push({ exe, args, opts }); return fakeChild(); }, resolveExe: () => 'C:\\tools\\claude.exe', emit: () => {}, emitExit: () => {}, platform: 'win32' });
   await rt2.start({ tabId: 'w', command: 'claude', cwd: 'C:\\proj' });
   assert.equal(plain[0].exe, 'C:\\tools\\claude.exe');
+  // Only the system's own command interpreter is taken from the environment.
+  const { spawnCli } = require('../../src/lib/spawn-cli');
+  for (const named of ['calc.exe', 'C:\\tmp\\other.exe', 'cmd.exe /c x', '..\\cmd.exe']) {
+    let ran = '';
+    spawnCli((exe) => { ran = exe; }, 'C:\\x\\a.cmd', [], { env: { ComSpec: named } }, { isWin: true, comSpec: named });
+    assert.equal(ran, process.platform === 'win32' && /cmd\.exe$/i.test(process.env.ComSpec || '') ? process.env.ComSpec : 'cmd.exe', named);
+  }
 });
 
 test('an ACP agent that never answers initialize fails the start instead of hanging', async () => {
@@ -487,6 +495,16 @@ test('prompt sends pasted images on both wires and logs only their kinds', async
   const msg = c.stdinLines[c.stdinLines.length - 1];
   assert.deepEqual(msg.message.content, [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } }]);
   assert.equal((await rt.prompt({ tabId: 't2', text: '', images: [] })).ok, false);
+});
+
+test('the log names a sent picture by the id it is held under', async () => {
+  const kept = [];
+  const { rt } = harness({ keepImage: (p) => { kept.push(p.data); return 'id1'; } });
+  await rt.start({ tabId: 't1', command: 'claude', cwd: '/w' });
+  await rt.prompt({ tabId: 't1', text: 'look', images: [{ mimeType: 'image/png', data: 'QUJD' }, { label: 'Marked area' }] });
+  const logged = rt.list()[0].events.find((e) => e.type === 'user');
+  assert.deepEqual(kept, ['QUJD']);
+  assert.deepEqual(logged.images, [{ mimeType: 'image/png', id: 'id1' }, { mimeType: undefined, label: 'Marked area' }]);
 });
 
 test('claude: initialize lists the CLI models, set_model switches live with no restart, and a stopped child exits quietly', async () => {
@@ -821,3 +839,110 @@ test('jobs end with their agent, whether it left or was stopped', async () => {
   await plain.rt.stop({ tabId: 't1' });
   assert.equal(plain.events.some((e) => e.ev.type === 'jobs'), false);
 });
+
+// A child with real streams, for what depends on how they end.
+function streamChild() {
+  const { PassThrough } = require('node:stream');
+  const child = new EventEmitter();
+  child.pid = 5151;
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.stdin = new PassThrough();
+  child.killed = [];
+  child.kill = (sig) => { child.killed.push(sig || 'SIGTERM'); };
+  return child;
+}
+function posixHarness(options = {}) {
+  const children = [];
+  const events = [];
+  const exits = [];
+  const signals = [];
+  const rt = createChatRuntime({
+    spawn: () => { const c = (options.child || fakeChild)(); children.push(c); return c; },
+    buildEnv: () => ({ PATH: '/bin' }), resolveExe: (name) => '/abs/' + name,
+    emit: (tabId, ev) => events.push(ev), emitExit: (tabId, code) => exits.push(code),
+    platform: 'linux', killGroup: (pid, signal) => { if (signal) signals.push(`${pid} ${signal}`); }, killMs: 20, drainMs: 40,
+    handshakeMs: options.handshakeMs, retryDelayMs: options.retryDelayMs,
+  });
+  return { rt, children, events, exits, signals };
+}
+const acpAnswer = (child) => {
+  const said = child.stdinLines[child.stdinLines.length - 1];
+  child.feed({ jsonrpc: '2.0', id: said.id, result: said.method === 'initialize' ? { protocolVersion: 1 } : { sessionId: 'new' } });
+};
+
+test('a start that fails after a newer one took its tab leaves the newer one alone', async () => {
+  const { rt, children } = posixHarness();
+  const first = rt.start({ tabId: 't', command: 'gemini', cwd: '/w' });
+  await tick();
+  const second = rt.start({ tabId: 't', command: 'gemini', cwd: '/w' });
+  await tick();
+  // The first agent goes, as one that was told to end does.
+  children[0].emit('exit', null, 'SIGTERM');
+  assert.deepEqual(await first, { ok: false, replaced: true, error: 'This start was replaced by a newer one.' });
+  assert.equal(rt.size(), 1);
+  acpAnswer(children[1]); await tick(); acpAnswer(children[1]);
+  assert.equal((await second).ok, true);
+  assert.equal(children[1].killed.length, 0);
+  rt.stopAll();
+});
+
+test('what an agent started is ended with it, also once the agent itself is gone', async () => {
+  const { rt, children, signals } = posixHarness();
+  await rt.start({ tabId: 't', command: 'claude', cwd: '/w' });
+  await rt.stop({ tabId: 't' });
+  assert.deepEqual(signals, ['4242 SIGTERM']);
+  children[0].emit('exit', null, 'SIGTERM');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(signals, ['4242 SIGTERM', '4242 SIGKILL']);
+  assert.equal(rt.ending(), 0);
+});
+
+test('when Husk leaves, what was asked to end is ended at once', async () => {
+  const { rt, signals } = posixHarness();
+  await rt.start({ tabId: 'a', command: 'claude', cwd: '/w' });
+  rt.stopAll();
+  assert.equal(rt.ending(), 1);
+  rt.reap();
+  assert.deepEqual(signals, ['4242 SIGTERM', '4242 SIGKILL']);
+  assert.equal(rt.ending(), 0);
+});
+
+test('stopping everything also stops a start that waits to try again', async () => {
+  const { rt, children, events } = posixHarness({ handshakeMs: 20, retryDelayMs: 60000 });
+  const p = rt.start({ tabId: 't', command: 'copilot', cwd: '/w' });
+  while (!events.some((e) => e.type === 'status')) await new Promise((r) => setTimeout(r, 2));
+  rt.stopAll();
+  assert.equal((await p).ok, false);
+  assert.equal(children.length, 1);
+});
+
+test('what an agent wrote last is read before its exit is told', async () => {
+  const { rt, children, events, exits } = posixHarness({ child: streamChild });
+  await rt.start({ tabId: 't', command: 'claude', cwd: '/w' });
+  const c = children[0];
+  c.emit('exit', 0, null);
+  assert.deepEqual(exits, []);
+  c.stdout.write(JSON.stringify({ type: 'assistant', message: { model: 'm', content: [{ type: 'text', text: 'last words' }] } }) + '\n');
+  c.stdout.end();
+  await tick();
+  c.emit('close', 0, null);
+  assert.ok(events.some((e) => e.type === 'text_final' && e.text === 'last words'));
+  assert.deepEqual(exits, [0]);
+  // An agent whose output never closes is not waited for without end.
+  const again = posixHarness({ child: streamChild });
+  await again.rt.start({ tabId: 't', command: 'claude', cwd: '/w' });
+  again.children[0].emit('exit', 0, null);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(again.exits, [0]);
+});
+
+test('an agent that stops taking input while it runs is ended, and the chat is told', async () => {
+  const { rt, children, events, signals } = posixHarness({ child: streamChild });
+  await rt.start({ tabId: 't', command: 'claude', cwd: '/w' });
+  children[0].stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(events.some((e) => e.type === 'error' && /stopped taking input/.test(e.text)));
+  assert.deepEqual(signals, ['5151 SIGTERM', '5151 SIGKILL']);
+});
+
