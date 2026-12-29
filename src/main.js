@@ -864,14 +864,38 @@ function createWindow() {
 
 // SIGKILL one session's whole process group, so `script` + agent (and any
 // children) die together. Killing an already-dead group is a no-op.
+const reaping = new Map(); // pid -> ends it at once
 function reapPid(pid) {
-  if (!pid) return;
+  if (!pid || reaping.has(pid)) return;
   try { process.kill(-pid, 'SIGTERM'); } catch (_) {}
   try { process.kill(pid, 'SIGTERM'); } catch (_) {}
-  setTimeout(() => {
+  const now = () => {
+    clearTimeout(timer);
+    reaping.delete(pid);
     try { process.kill(-pid, 'SIGKILL'); } catch (_) {}
     try { process.kill(pid, 'SIGKILL'); } catch (_) {}
-  }, 250).unref();
+  };
+  const timer = setTimeout(now, 250);
+  timer.unref();
+  reaping.set(pid, now);
+}
+const groupThere = (pid) => { try { process.kill(-pid, 0); return true; } catch (_) { return false; } };
+// Ends at once whatever was asked to end, since no timer runs once Husk is gone.
+function reapNow() {
+  for (const now of [...reaping.values()]) now();
+  try { if (typeof chatRuntime !== 'undefined' && chatRuntime) chatRuntime.reap(); } catch (_) {}
+}
+// Leaves once the agents are gone: they get a moment to end by themselves.
+const LEAVE_MS = 400;
+function leave() {
+  const since = Date.now();
+  const check = () => {
+    const left = [...reaping.keys()].some(groupThere) || (typeof chatRuntime !== 'undefined' && chatRuntime && chatRuntime.ending() > 0);
+    if (left && Date.now() - since < LEAVE_MS) { setTimeout(check, 20); return; }
+    reapNow();
+    app.exit(0);
+  };
+  check();
 }
 
 function killSession(s) {
@@ -13483,7 +13507,7 @@ app.on('before-quit', closeAllPreviews);
 app.on('will-quit', (event) => {
   if (!pagesEnding) return;
   event.preventDefault();
-  pagesEnding.finally(() => app.exit(0));
+  pagesEnding.finally(leave);
 });
 
 // Whether an address a chat mentioned answers, and whether what it serves is a
@@ -13948,7 +13972,7 @@ if (!gotLock) {
     // Exit hard. app.quit()'s graceful teardown waits for the GPU and renderer
     // processes to exit, which on a real compositor can hang and leave the main
     // process alive with no window. app.exit() terminates immediately.
-    if (pagesEnding) pagesEnding.finally(() => app.exit(0)); else app.exit(0);
+    if (pagesEnding) pagesEnding.finally(leave); else leave();
   });
   app.on('before-quit', () => { killPtyTree(); stopStatuslineRefresh(); stopUsageRefresh(); stopAutoUpdater(); });
   app.on('will-quit', () => { killPtyTree(); });
@@ -13956,5 +13980,5 @@ if (!gotLock) {
   process.on('SIGINT',  () => { killPtyTree(); app.quit(); });
   process.on('SIGTERM', () => { killPtyTree(); app.quit(); });
   process.on('SIGHUP',  () => { killPtyTree(); app.quit(); });
-  process.on('exit',    () => { killPtyTree(); });
+  process.on('exit',    () => { killPtyTree(); reapNow(); });
 }
