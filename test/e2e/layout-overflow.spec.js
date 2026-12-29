@@ -171,14 +171,17 @@ test('long branch names stay on one line while sync counts remain visible', asyn
       ipcMain.removeHandler('stats:get');
       ipcMain.handle('stats:get', () => stats);
     }, stats);
-    await win.evaluate(async () => {
-      document.querySelectorAll('.modal').forEach((m) => { m.hidden = true; });
-      lastStats = await window.husk.stats.get();
-      await refreshStatusline();
-    });
-    await expect(win.locator('#status-panel')).toBeVisible();
     const name = win.locator('.sp-branch-name');
-    await expect(name).toHaveText(branch);
+    // A read of the real figures that began before the swap may land after it.
+    await expect(async () => {
+      await win.evaluate(async () => {
+        document.querySelectorAll('.modal').forEach((m) => { m.hidden = true; });
+        lastStats = await window.husk.stats.get();
+        await refreshStatusline();
+      });
+      await expect(name).toHaveText(branch, { timeout: 500 });
+    }).toPass({ timeout: 15000 });
+    await expect(win.locator('#status-panel')).toBeVisible();
     await expect(win.locator('.sp-branch')).toHaveAttribute('title', branch + ' ↑3 ↓2');
     await expect(win.locator('.sp-branch-sync')).toHaveText('↑3 ↓2');
     const bounds = await name.evaluate((el) => {
