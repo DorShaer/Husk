@@ -896,8 +896,8 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
         else if (!s.exited) child.kill('SIGKILL');
       } catch (_) {}
     };
+    // Held, so a process that only waits for this still sees it through.
     const timer = setTimeout(now, killAfter);
-    if (timer.unref) timer.unref();
     dying.set(child, { now, alive: () => { if (!group) return !s.exited; try { toGroup(pid, 0); return true; } catch (_) { return false; } } });
   }
 
