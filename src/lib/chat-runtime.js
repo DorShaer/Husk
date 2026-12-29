@@ -41,8 +41,14 @@ const ASK_MS = 5 * 60 * 1000;
 const HANDSHAKE_MS = 20000;
 // A start that timed out is tried once more after this pause, with twice the time.
 const RETRY_DELAY_MS = 1000;
+// How long an agent asked to end has before it is made to.
+const KILL_MS = 1500;
+// How long what an agent still wrote is read for after it exited.
+const DRAIN_MS = 500;
+// An agent that stops reading is given this long to exit by itself.
+const DEAF_MS = 300;
 
-function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, recordPrompt, appVersion, platform, comSpec, log, handshakeMs, retryDelayMs, controlTimeoutMs, contextWindow, usedModels, onModelUsed } = {}) {
+function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, recordPrompt, appVersion, platform, comSpec, log, handshakeMs, retryDelayMs, controlTimeoutMs, contextWindow, usedModels, onModelUsed, killGroup, killMs, drainMs } = {}) {
   // Resolve a model's context-window size for the composer meter. Injected by the
   // host, which owns the model table; without it the claude chip stays hidden.
   const windowFor = typeof contextWindow === 'function' ? contextWindow : () => null;
@@ -52,6 +58,11 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
   const handshakeLimit = typeof handshakeMs === 'number' && handshakeMs > 0 ? handshakeMs : HANDSHAKE_MS;
   const retryDelay = typeof retryDelayMs === 'number' && retryDelayMs >= 0 ? retryDelayMs : RETRY_DELAY_MS;
   const startTokens = new Map();
+  const toGroup = typeof killGroup === 'function' ? killGroup : (pid, signal) => process.kill(-pid, signal);
+  const killAfter = typeof killMs === 'number' ? killMs : KILL_MS;
+  const drainFor = typeof drainMs === 'number' ? drainMs : DRAIN_MS;
+  // Process groups asked to end, until they are made to: child -> { timer, now }.
+  const dying = new Map();
   const note = typeof log === 'function' ? log : () => {};
   let permSeq = 0;
 
@@ -213,7 +224,24 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       if (sessions.get(s.tabId) === s) sessions.delete(s.tabId);
       if (!s.stopped && !s.handshaking && typeof emitExit === 'function') emitExit(s.tabId, -1);
     });
-    child.on('exit', (code, signal) => {
+    // An agent that shut its input while it runs can no longer be talked to.
+    if (child.stdin && typeof child.stdin.on === 'function') {
+      child.stdin.on('error', (e) => {
+        note(`chat stdin error: ${e && e.message}`);
+        const timer = setTimeout(() => {
+          if (s.stopped || s.exited) return;
+          send(s.tabId, { type: 'error', text: `${s.exe} stopped taking input, so this chat was ended.` });
+          killTree(s);
+        }, DEAF_MS);
+        if (timer.unref) timer.unref();
+      });
+    }
+    let ended = false;
+    let drain = null;
+    const finish = (code, signal) => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(drain);
       s.framer.flush();
       dropAsks(s);
       if (s.acp) s.acp.close('agent exited');
@@ -231,7 +259,18 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       const why = tailStderr(s);
       if (code !== 0 && code !== null && why) send(s.tabId, { type: 'error', text: why });
       if (typeof emitExit === 'function') emitExit(s.tabId, code === null ? (signal || -1) : code);
+    };
+    child.on('exit', (code, signal) => {
+      // What it wrote last may still be on its way, so that is read first.
+      const out = child.stdout;
+      if (out && out.readable === true && !out.readableEnded && !out.destroyed) {
+        s.exited = true;
+        drain = setTimeout(() => finish(code, signal), drainFor);
+        return;
+      }
+      finish(code, signal);
     });
+    child.on('close', (code, signal) => finish(code, signal));
   }
 
   function writeLine(s, obj) {
@@ -262,13 +301,20 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
   async function start(opts = {}) {
     const token = {};
     if (opts.tabId) startTokens.set(opts.tabId, token);
-    const first = await startOnce(opts, handshakeLimit);
-    if (!first || !first.timeout) return first;
-    send(opts.tabId, { type: 'status', text: 'No answer yet. Trying once more.' });
-    await new Promise((r) => { const t = setTimeout(r, retryDelay); token.wake = () => { clearTimeout(t); r(); }; });
-    if (startTokens.get(opts.tabId) !== token) return Object.assign({}, first, { timeout: false });
-    return startOnce(opts, handshakeLimit * 2);
+    try {
+      const first = await startOnce(opts, handshakeLimit);
+      if (!first || !first.timeout) return first;
+      send(opts.tabId, { type: 'status', text: 'No answer yet. Trying once more.' });
+      await new Promise((r) => { const t = setTimeout(r, retryDelay); token.wake = () => { clearTimeout(t); r(); }; });
+      if (startTokens.get(opts.tabId) !== token) return Object.assign({}, first, { timeout: false });
+      return await startOnce(opts, handshakeLimit * 2);
+    } finally {
+      if (startTokens.get(opts.tabId) === token) startTokens.delete(opts.tabId);
+    }
   }
+
+  // A start that another start or a stop overtook says so, and touches nothing of theirs.
+  const REPLACED = Object.freeze({ ok: false, replaced: true, error: 'This start was replaced by a newer one.' });
 
   async function startOnce({ tabId, command, cwd, claudeSessionId, keepLog, openai, browser } = {}, limit) {
     if (!tabId) return { ok: false, error: 'tabId required' };
@@ -359,6 +405,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
         })();
         const res = await Promise.race([handshake, expiry]);
         clearTimeout(timer);
+        if (s.stopped || sessions.get(tabId) !== s) return REPLACED;
         s.sessionId = res && res.sessionId ? String(res.sessionId) : null;
         s.handshaking = false;
         send(tabId, normalizeAcpSession(res));
@@ -368,7 +415,8 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
         // in ACP terms, or its own login error on stderr). The result says
         // so, and the host opens the CLI's own sign-in.
         const authy = /auth|login|sign in|credential|unauthori|not logged/i.test(detail) || (e && e.code === -32000);
-        await halt({ tabId });
+        if (s.stopped) return REPLACED;
+        if (sessions.get(tabId) === s) await halt({ tabId });
         return failure(detail, authy, e, exeName, `an ACP answer to ${[exeName].concat(acpArgs(command) || []).join(' ')}`);
       }
       return { ok: true, transport, sessionId: s.sessionId };
@@ -435,6 +483,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
         })();
         const res = await Promise.race([handshake, expiry]);
         clearTimeout(timer);
+        if (s.stopped || sessions.get(tabId) !== s) return REPLACED;
         s.codexModel = null;
         const ev = codexSession(res.thread, res.models);
         s.sessionId = ev.sessionId || null;
@@ -443,7 +492,8 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       } catch (e) {
         const detail = (e && e.message) || tailStderr(s) || 'app-server handshake failed';
         const authy = /auth|login|sign in|credential|unauthori|not logged/i.test(detail);
-        await halt({ tabId });
+        if (s.stopped) return REPLACED;
+        if (sessions.get(tabId) === s) await halt({ tabId });
         return failure(detail, authy, e, exeName, `an app-server answer to ${exeName} ${APP_SERVER_ARGS.join(' ')}`);
       }
       return { ok: true, transport, sessionId: s.sessionId };
@@ -827,20 +877,39 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
   function killTree(s) {
     const child = s.child;
     if (!child || s.exited) return;
+    if (dying.has(child)) return;
     const pid = child.pid;
+    const group = !isWin && pid > 1;
     try {
-      if (!isWin && pid) process.kill(-pid, 'SIGTERM');
+      if (group) toGroup(pid, 'SIGTERM');
       else child.kill();
     } catch (_) {
       try { child.kill(); } catch (_) {}
     }
-    setTimeout(() => {
-      if (s.exited) return;
+    // The agent itself may leave at once while what it started stays, so the
+    // whole group is ended whether or not the agent is still there.
+    const now = () => {
+      clearTimeout(timer);
+      dying.delete(child);
       try {
-        if (!isWin && pid) process.kill(-pid, 'SIGKILL');
-        else child.kill('SIGKILL');
+        if (group) toGroup(pid, 'SIGKILL');
+        else if (!s.exited) child.kill('SIGKILL');
       } catch (_) {}
-    }, 1500).unref && setTimeout(() => {}, 0).unref();
+    };
+    const timer = setTimeout(now, killAfter);
+    if (timer.unref) timer.unref();
+    dying.set(child, { now, alive: () => { if (!group) return !s.exited; try { toGroup(pid, 0); return true; } catch (_) { return false; } } });
+  }
+
+  // How many of those asked to end are still there.
+  function ending() {
+    return Array.from(dying.values()).filter((d) => d.alive()).length;
+  }
+
+  // Ends at once everything that was asked to end. For when Husk itself leaves,
+  // and no timer of its own will run again.
+  function reap() {
+    for (const { now } of Array.from(dying.values())) now();
   }
 
   async function stop({ tabId } = {}) {
@@ -863,7 +932,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
   }
 
   function stopAll() {
-    for (const tabId of Array.from(sessions.keys())) stop({ tabId });
+    for (const tabId of new Set([...sessions.keys(), ...startTokens.keys()])) stop({ tabId });
   }
 
   function info(tabId) {
@@ -886,7 +955,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     return out;
   }
 
-  return { start, prompt, compact, local, cancel, permission, ask, say, allowAll, setModel, setEffort, stopJob, jobFile, stop, stopAll, info, list, size: () => sessions.size };
+  return { start, prompt, compact, local, cancel, permission, ask, say, allowAll, setModel, setEffort, stopJob, jobFile, stop, stopAll, reap, ending, info, list, size: () => sessions.size };
 }
 
 module.exports = { createChatRuntime };

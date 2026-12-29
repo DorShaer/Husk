@@ -3752,7 +3752,7 @@ function startChatForTab(tab) {
     try { res = await window.husk.chat.start({ tabId: tab.id, command: cmd, connection: tab.connection, cwd, replay: replaySeed, handoff: tab.handoff }); }
     catch (err) { res = { ok: false, error: (err && err.message) || String(err) }; }
     // Closed or switched away while starting: nothing here to update.
-    if (!TABS.has(tab.id) || tab.chat !== c || tab.mode !== 'chat') return false;
+    if (!TABS.has(tab.id) || tab.chat !== c || tab.mode !== 'chat' || (res && res.replaced)) return false;
     c.setStarting(false);
     if ((!res || !res.ok) && !(res && res.auth) && tab.resumeAttempt && tab.resumeAttempt.chat) {
       closeRejectedResumeTab(tab, res && res.error).catch((err) => console.warn('closing rejected resume tab failed', err));
