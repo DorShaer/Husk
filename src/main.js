@@ -4510,29 +4510,6 @@ ipcMain.handle('autopilot:revert', (_e, payload = {}) => {
     : res;
 });
 
-// The renderer's terminal snapshot parser reports the agent's own cumulative
-// token count here (claude prints "↓ 1.5k tokens" in its status line). It
-// overrides the meter's chars/4 estimate and drives cap firing.
-ipcMain.handle('autopilot:reportTokens', (_e, payload = {}) => {
-  const runId = String(payload && payload.runId || '').trim();
-  let rid = runId;
-  if (!rid) {
-    if (runs.size !== 1) {
-      return { ok: false, error: runs.size ? 'runId required when multiple runs are active' : 'no active run' };
-    }
-    rid = [...runs.keys()][0];
-  }
-  const r = runs.get(rid);
-  if (!r) return { ok: false, error: 'run not found' };
-  const n = Number(payload && payload.tokens);
-  if (!Number.isFinite(n) || n < 0) return { ok: false };
-  try { r.runner.setReportedTokens(n); } catch (_) {}
-  // Re-broadcast budget so the rings update immediately to the new
-  // authoritative number instead of waiting for the next 1s tick.
-  if (mainWindow) mainWindow.webContents.send('autopilot:budget', { runId: rid, ...r.runner.budgetState() });
-  return { ok: true };
-});
-
 // History of past autopilot runs in the active project. Scans the
 // per-session manifests under the autopilot storage dir, returns
 // the most recent N. Each session manifest carries workspaceRoot;
@@ -7690,23 +7667,6 @@ ipcMain.handle('workflows:consent', (_e, payload = {}) => {
   return { ok: true, consentedAt: row.consentedAt, sidecar: row };
 });
 
-// Rebinding the directory. Changing it clears nothing: consent was given to a
-// set of prompts, not to a folder, and the folder is named in the run header
-// before the first step spawns either way.
-ipcMain.handle('workflows:bindCwd', (_e, payload = {}) => {
-  const p = (payload && typeof payload === 'object') ? payload : {};
-  const row = sidecarFor(p.workflowId);
-  if (!row) return wfxRefuse('no-sidecar', 'that workflow did not come from a file', null, 'bind');
-  const cwd = (typeof p.cwd === 'string' && p.cwd) ? path.resolve(p.cwd) : null;
-  if (!cwd) return wfxRefuse('cwd-required', 'pick a directory', null, 'bind');
-  const dirFacts = wfxDirFacts(cwd);
-  if (dirFacts.cwdIsHome) return wfxRefuse('cwd-is-home', 'Husk will not bind an imported workflow to your home directory', cwd, 'bind');
-  if (!dirFacts.cwdIsDir) return wfxRefuse('cwd-not-a-directory', 'that path is not a directory', cwd, 'bind');
-  row.boundCwd = cwd;
-  writeSidecar(row);
-  return { ok: true, boundCwd: cwd, sidecar: row };
-});
-
 // ─── IPC: receipts ───────────────────────────────────────────────────────────
 
 // The local run figures for every saved workflow, keyed on workflow id, in one
@@ -9396,18 +9356,6 @@ ipcMain.handle('profiles:deactivate', (_e, id) => {
   const active = getActiveIds().filter((a) => a !== id);
   writeActiveIds(active);
   return { ok: true, activeIds: active };
-});
-
-ipcMain.handle('profiles:deactivateAll', () => {
-  writeActiveIds([]);
-  return { ok: true, activeIds: [] };
-});
-
-// Select every profile (bulk).
-ipcMain.handle('profiles:activateAll', () => {
-  const ids = getProfiles().map((p) => p.id).filter(Boolean);
-  writeActiveIds(ids);
-  return { ok: true, activeIds: ids };
 });
 
 // Replaces the active set in one write. The renderer computes the target set,

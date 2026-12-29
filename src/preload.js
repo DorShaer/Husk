@@ -515,7 +515,6 @@ contextBridge.exposeInMainWorld('husk', {
     // from the map rather than present and empty.
     receipts: () => ipcRenderer.invoke('workflows:receipts'),
     consent: (workflowId) => ipcRenderer.invoke('workflows:consent', { workflowId }),
-    bindCwd: (workflowId, cwd) => ipcRenderer.invoke('workflows:bindCwd', { workflowId, cwd }),
   },
   profiles: {
     list: () => ipcRenderer.invoke('profiles:list'),
@@ -523,10 +522,8 @@ contextBridge.exposeInMainWorld('husk', {
     update: (payload) => ipcRenderer.invoke('profiles:update', payload),
     delete: (id) => ipcRenderer.invoke('profiles:delete', id),
     activate: (id) => ipcRenderer.invoke('profiles:activate', id),
-    activateAll: () => ipcRenderer.invoke('profiles:activateAll'),
     setActive: (ids) => ipcRenderer.invoke('profiles:setActive', ids),
     deactivate: (id) => ipcRenderer.invoke('profiles:deactivate', id),
-    deactivateAll: () => ipcRenderer.invoke('profiles:deactivateAll'),
     generate: (description) => ipcRenderer.invoke('profiles:generate', description),
     listImportableAgents: () => ipcRenderer.invoke('profiles:listImportableAgents'),
     importAgents: (picks, activate) => ipcRenderer.invoke('profiles:importAgents', { picks, activate: !!activate }),
@@ -564,7 +561,6 @@ contextBridge.exposeInMainWorld('husk', {
     receipt: (opts) => ipcRenderer.invoke('autopilot:receipt', opts || {}),
     transcript: (opts) => ipcRenderer.invoke('autopilot:transcript', opts || {}),
     fileDiff: (opts) => ipcRenderer.invoke('autopilot:fileDiff', opts || {}),
-    reportTokens: (n, runId) => ipcRenderer.invoke('autopilot:reportTokens', { tokens: n, runId: runId || undefined }),
     onStarted: (cb) => ipcRenderer.on('autopilot:started', (_e, payload) => cb(payload)),
     onEnded: (cb) => ipcRenderer.on('autopilot:ended', (_e, payload) => cb(payload)),
     onHalt: (cb) => ipcRenderer.on('autopilot:halt', (_e, payload) => cb(payload)),
