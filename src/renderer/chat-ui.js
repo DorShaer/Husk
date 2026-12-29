@@ -26,6 +26,8 @@
     fetch: [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M3 12h18' }], ['path', { d: 'M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18' }]],
     think: [['path', { d: 'M9 18h6M10 21h4' }], ['path', { d: 'M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z' }]],
     other: [['path', { d: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z' }]],
+    // The Brain page's own icon, as in the navigation rail.
+    brain: [['path', { d: 'M12 6.5A2.5 2.5 0 0 0 9.5 4a3 3 0 0 0-3 3 3.2 3.2 0 0 0-2 5.4A3.2 3.2 0 0 0 6.2 17 3 3 0 0 0 12 17.5z' }], ['path', { d: 'M12 6.5A2.5 2.5 0 0 1 14.5 4a3 3 0 0 1 3 3 3.2 3.2 0 0 1 2 5.4 3.2 3.2 0 0 1-1.7 4.6A3 3 0 0 1 12 17.5z' }], ['path', { d: 'M12 10.5H9.5M12 14h2.5' }]],
     chevron: [['path', { d: 'M9 6l6 6-6 6' }]],
     send: [['path', { d: 'M12 19V5' }], ['path', { d: 'M5 12l7-7 7 7' }]],
     stop: [['rect', { x: '7', y: '7', width: '10', height: '10', rx: '1.5', fill: 'currentColor' }]],
@@ -1522,7 +1524,9 @@
       head.type = 'button';
       head.setAttribute('aria-expanded', 'false');
       const label = el('span', 'chat-thought-label', 'Thinking');
-      head.appendChild(label);
+      const mark = icon('brain', 'chat-thought-icon');
+      mark.setAttribute('viewBox', '2 2.25 20 20');
+      head.append(mark, label);
       head.appendChild(icon('chevron', 'chat-chev'));
       const body = el('div', 'chat-thought-body cmd');
       body.hidden = true;
