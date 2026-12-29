@@ -413,6 +413,13 @@ test('on Windows a .cmd shim runs through the command interpreter', async () => 
   const rt2 = createChatRuntime({ spawn: (exe, args, opts) => { plain.push({ exe, args, opts }); return fakeChild(); }, resolveExe: () => 'C:\\tools\\claude.exe', emit: () => {}, emitExit: () => {}, platform: 'win32' });
   await rt2.start({ tabId: 'w', command: 'claude', cwd: 'C:\\proj' });
   assert.equal(plain[0].exe, 'C:\\tools\\claude.exe');
+  // Only the system's own command interpreter is taken from the environment.
+  const { spawnCli } = require('../../src/lib/spawn-cli');
+  for (const named of ['calc.exe', 'C:\\tmp\\other.exe', 'cmd.exe /c x', '..\\cmd.exe']) {
+    let ran = '';
+    spawnCli((exe) => { ran = exe; }, 'C:\\x\\a.cmd', [], { env: { ComSpec: named } }, { isWin: true, comSpec: named });
+    assert.equal(ran, process.platform === 'win32' && /cmd\.exe$/i.test(process.env.ComSpec || '') ? process.env.ComSpec : 'cmd.exe', named);
+  }
 });
 
 test('an ACP agent that never answers initialize fails the start instead of hanging', async () => {
