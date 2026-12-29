@@ -1,6 +1,6 @@
 {
   "name": "husk",
-  "version": "2.16.0",
+  "version": "2.16.1",
   "description": "A desktop home for your CLI agents. Adds chat and session history for Claude Code, Copilot CLI, Codex, Gemini CLI and Kiro, with a real terminal for Aider and other CLIs.",
   "main": "src/main.js",
   "license": "Elastic-2.0",
@@ -20,7 +20,7 @@
     "dist:linux": "node scripts/check-build-node.js && electron-builder --linux --publish never -c.productName=husk",
     "dist:mac": "node scripts/check-build-node.js && electron-builder --mac --publish never",
     "dist:win": "node scripts/check-build-node.js && electron-builder --win --publish never",
-    "test": "node --test test/unit/*.test.js",
+    "test": "node scripts/run-unit.js",
     "test:e2e": "node scripts/run-e2e.js test/playwright.config.js",
     "test:all": "npm run test && npm run test:e2e",
     "test:perf": "node scripts/run-e2e.js test/playwright.perf.config.js",

@@ -9,6 +9,7 @@ const { test, expect, _electron: electron } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { setWindowContentSize } = require('../helpers/electron-window');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const FIXTURE = path.join(__dirname, 'fixtures', 'fake-claude-stream.js');
@@ -155,4 +156,47 @@ test('an existing install keeps its rail, and the chat page explains itself', as
     await expect(win.locator('#wfx-cta-build')).toBeVisible();
     await expect(win.locator('.wfx-hero-stats')).toBeHidden();
   } finally { await app.close(); }
+});
+
+test('a fix release brings no notes of its own, and shows those of the release it fixes', async () => {
+  const home = makeHome({ firstRunDone: true, skipWelcome: true, welcomeVersion: 99, tourVersion: 99, lastSeenVersion: '9.9.9' });
+  const { app, win } = await launch(home);
+  try {
+    await win.waitForFunction(() => typeof whatsNewSince === 'function');
+    // eslint-disable-next-line no-undef
+    const got = await win.evaluate(() => [['2.16.0', '2.16.1'], ['2.15.0', '2.16.1'], ['2.15.0', '2.16.0'], ['2.12.0', '2.13.1'], ['2.16.1', '42.11.18']].map(([seen, now]) => whatsNewSince(seen, now)));
+    expect(got).toEqual(['', '2.16.0', '2.16.0', '2.13.0', '']);
+    // Spelling is checked where a message is written and nowhere else.
+    expect(await win.evaluate(() => [...document.querySelectorAll('textarea')].filter((el) => el.spellcheck).map((el) => el.id || el.className))).toEqual(expect.arrayContaining(['ce-prompt']));
+    expect(await win.evaluate(() => [...document.querySelectorAll('textarea, input')].filter((el) => el.spellcheck && !['ce-prompt', 'chat-input'].includes(el.id || el.className)).length)).toBe(0);
+  } finally { await app.close(); fs.rmSync(home.homeDir, { recursive: true, force: true }); }
+});
+
+test('a misspelled word is marked on every launch and after a reload', async () => {
+  test.setTimeout(120_000);
+  const home = makeHome({ firstRunDone: true, skipWelcome: true, welcomeVersion: 99, tourVersion: 99, lastSeenVersion: '9.9.9', agentCommand: 'claude' });
+  const marked = async (app, win) => {
+    const input = win.locator('.chat-pane.show .chat-input');
+    await expect(input).not.toHaveAttribute('placeholder', /Starting/, { timeout: 15000 });
+    await input.fill('');
+    await input.click();
+    await win.keyboard.type('helo wrld ', { delay: 30 });
+    await app.evaluate(({ BrowserWindow, Menu }) => { Menu.prototype.popup = () => {}; BrowserWindow.getAllWindows()[0].webContents.on('context-menu', (_e, p) => { global.word = p.misspelledWord; }); });
+    const box = await input.boundingBox();
+    await expect.poll(async () => { await win.mouse.click(box.x + 30, box.y + 14, { button: 'right' }); await win.waitForTimeout(300); return app.evaluate(() => global.word); }, { timeout: 8000 }).toBe('helo');
+  };
+  try {
+    for (let i = 0; i < 2; i++) {
+      const { app, win } = await launch(home);
+      try {
+        await setWindowContentSize(app, 1300, 860);
+        // The dictionary comes from the network the first time.
+        const words = path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'Dictionaries');
+        for (let n = 0; n < 40 && !(fs.existsSync(words) && fs.readdirSync(words).some((f) => f.endsWith('.bdic'))); n++) await win.waitForTimeout(500);
+        test.skip(!fs.existsSync(words) || !fs.readdirSync(words).length, 'needs the dictionary');
+        await marked(app, win);
+        if (i) { await win.reload(); await marked(app, win); }
+      } finally { await app.close(); }
+    }
+  } finally { fs.rmSync(home.homeDir, { recursive: true, force: true }); }
 });

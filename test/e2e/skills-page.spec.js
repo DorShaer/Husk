@@ -430,6 +430,8 @@ test('creating a skill with Codex selected installs it in the shared library', a
   try {
     const win = await openSkills(app);
     await win.click('#btn-skills-new');
+    // The form puts the cursor in the name by itself, shortly after it opens.
+    await expect(win.locator('#ns-name')).toBeFocused();
     await win.fill('#ns-name', 'shared-release-check');
     await win.fill('#ns-desc', 'Checks that skill creation is shared across agent vendors.');
     await win.fill('#ns-content', '## Steps\n\nRead the shared instructions.');

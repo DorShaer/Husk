@@ -31,6 +31,7 @@ const { turnLineMs, lastLineMatchSteps } = require('./lib/session-activity');
 const { createFileFactsCache } = require('./lib/session-cache');
 const { activityFromEvents, peekFromEvents, peekFromTranscript, pulseFromTranscript } = require('./lib/session-peek');
 const { sessionTargets } = require('./lib/session-delete');
+const { spellingMenu } = require('./lib/spelling-menu');
 const { opensAsDocument, namedAsPicture } = require('./lib/open-file');
 const { resolveInside, isInside, realParentInside, realPathInside, isRemotePath } = require('./lib/path-confine');
 const { openCommand: bgOpenCommand, controlArgs: bgControlArgs, controlFailure: bgControlFailure } = require('./lib/bg-agent-open');
@@ -825,6 +826,14 @@ function createWindow() {
     if (input.key === 'Alt' && !input.control && !input.shift && !input.meta) {
       event.preventDefault();
     }
+  });
+
+  // A page hears about spelling only when the setting changes while it is there.
+  mainWindow.webContents.on('did-finish-load', () => { for (const on of [false, true]) mainWindow.webContents.session.setSpellCheckerEnabled(on); });
+  // Right click on a marked word in the message box.
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const items = spellingMenu(params, mainWindow && mainWindow.webContents);
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: mainWindow });
   });
 
   // Top-level navigation requests go to the default browser, and the main

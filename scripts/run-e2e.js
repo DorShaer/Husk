@@ -8,6 +8,7 @@
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { testTmp } = require('./lib/test-tmp');
 
 // The package exports map hides the cli subpath, so take the file npm links as its bin.
 const CLI = [
@@ -53,7 +54,8 @@ if (virtualise) {
 }
 
 // Keep Electron on the framebuffer even when the desktop uses Wayland.
-const env = { ...process.env };
+const tmp = testTmp();
+const { env } = tmp;
 if (cmd === 'xvfb-run') {
   delete env.DISPLAY;
   delete env.WAYLAND_DISPLAY;
@@ -62,6 +64,7 @@ if (cmd === 'xvfb-run') {
 }
 
 const run = spawnSync(cmd, argv, { stdio: 'inherit', env });
+tmp.end();
 if (run.error) {
   console.error(run.error.message);
   process.exit(1);
