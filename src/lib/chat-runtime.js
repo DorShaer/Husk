@@ -48,7 +48,7 @@ const DRAIN_MS = 500;
 // An agent that stops reading is given this long to exit by itself.
 const DEAF_MS = 300;
 
-function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, recordPrompt, appVersion, platform, comSpec, log, handshakeMs, retryDelayMs, controlTimeoutMs, contextWindow, usedModels, onModelUsed, killGroup, killMs, drainMs } = {}) {
+function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, recordPrompt, keepImage, appVersion, platform, comSpec, log, handshakeMs, retryDelayMs, controlTimeoutMs, contextWindow, usedModels, onModelUsed, killGroup, killMs, drainMs } = {}) {
   // Resolve a model's context-window size for the composer meter. Injected by the
   // host, which owns the model table; without it the claude chip stays hidden.
   const windowFor = typeof contextWindow === 'function' ? contextWindow : () => null;
@@ -105,7 +105,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     const s = sessions.get(tabId);
     for (const ev of events) {
       if (!ev) continue;
-      if (ev.type === 'job' || ev.type === 'jobs') ev.at = Date.now();
+      if (ev.type === 'job' || ev.type === 'jobs' || (ev.type === 'tool' && ev.at === undefined)) ev.at = Date.now();
       if (s) record(s, ev);
       if (typeof emit === 'function') emit(tabId, ev);
     }
@@ -611,7 +611,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
   }
 
   // Pasted images ride along as base64; a handful at most, each bounded, and
-  // only their kinds go into the replay log (the bytes would swamp it).
+  // only their kinds and ids go into the replay log (the bytes would swamp it).
   const IMAGE_MAX = 6;
   const IMAGE_MAX_B64 = 8 * 1024 * 1024;
   function cleanImages(images) {
@@ -625,6 +625,12 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
       if (out.length >= IMAGE_MAX) break;
     }
     return out;
+  }
+  // What the log keeps of an attachment: keepImage holds the picture and names it.
+  function loggedImage(p) {
+    let id = null;
+    try { if (p.data && typeof keepImage === 'function') id = keepImage(p); } catch (_) {}
+    return Object.assign({ mimeType: p.mimeType }, p.label ? { label: p.label } : {}, id ? { id } : {});
   }
   // Attachments that are words for the agent with no picture of their own.
   const labelled = (images) => (Array.isArray(images) ? images : []).filter((im) => im && im.label && !im.data).map((im) => ({ label: markLabel(im.label) }));
@@ -648,7 +654,7 @@ function createChatRuntime({ spawn, buildEnv, resolveExe, emit, emitExit, record
     // The renderer paints the user's bubble itself before calling here, so the
     // log takes it directly rather than echoing it back.
     const kept = [...pics, ...labelled(images)];
-    const userEvent = Object.assign({ type: 'user', text: body, at: sentAt }, kept.length ? { images: kept.map((p) => (p.label ? { mimeType: p.mimeType, label: p.label } : { mimeType: p.mimeType })) } : {});
+    const userEvent = Object.assign({ type: 'user', text: body, at: sentAt }, kept.length ? { images: kept.map(loggedImage) } : {});
     record(s, userEvent);
     try { if (typeof recordPrompt === 'function') recordPrompt(tabId, userEvent); } catch (_) {}
     // A quiet line under the prompt, in the thread and the replay log.

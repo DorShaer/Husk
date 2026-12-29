@@ -13,7 +13,7 @@
 // Chat events:
 //   { type: 'session', sessionId, model?, effort?, modes?, commands?, models? { current, available: [{ id, name, resolved?, efforts? }] } }
 //   { type: 'turn_start' }
-//   { type: 'user', text, images? [{ mimeType?, data?, label?, thumb? }], at? }  the user's prompt (renderer-side)
+//   { type: 'user', text, images? [{ mimeType?, data?, id?, label?, thumb? }], at? }  the user's prompt (renderer-side)
 //   { type: 'text', text, at? }                  append to the open assistant text
 //   { type: 'text_final', text, at? }            replace the open text (claude full message)
 //   { type: 'block_end' }                        close the open text/thought block
@@ -525,7 +525,7 @@ function reduceThread(state, event) {
       return appendItem(closeOpen(s), Object.assign(
         { kind: 'user', text: str(event.text) },
         event.at === undefined ? {} : { at: event.at },
-        Array.isArray(event.images) && event.images.length ? { images: event.images.map((im) => ({ mimeType: str(im && im.mimeType) || 'image/png', data: im && im.data ? str(im.data) : undefined, ...(im && im.label ? { label: str(im.label), thumb: im.thumb ? str(im.thumb) : undefined, ...(im.details ? { details: str(im.details) } : {}), ...(im.kind ? { kind: str(im.kind) } : {}) } : {}) })) } : {},
+        Array.isArray(event.images) && event.images.length ? { images: event.images.map((im) => ({ mimeType: str(im && im.mimeType) || 'image/png', data: im && im.data ? str(im.data) : undefined, ...(im && im.id ? { id: str(im.id) } : {}), ...(im && im.label ? { label: str(im.label), thumb: im.thumb ? str(im.thumb) : undefined, ...(im.details ? { details: str(im.details) } : {}), ...(im.kind ? { kind: str(im.kind) } : {}) } : {}) })) } : {},
       ), { turnOpen: true });
     case 'session':
       return Object.assign({}, s, {
@@ -565,6 +565,9 @@ function reduceThread(state, event) {
       for (const k of ['title', 'kind', 'status', 'detail', 'input', 'output', 'diffs', 'locations']) {
         if (event[k] !== undefined) patch[k === 'kind' ? 'toolKind' : k] = event[k];
       }
+      // When it began and ended, for the time a step took.
+      if (event.at !== undefined && idx === -1) patch.startedAt = event.at;
+      if (event.at !== undefined && (event.status === 'done' || event.status === 'error')) patch.endedAt = event.at;
       if (idx === -1) {
         return appendItem(closeOpen(s), Object.assign({ kind: 'tool', id: event.id, title: 'Tool', toolKind: 'other', status: 'running' }, patch));
       }

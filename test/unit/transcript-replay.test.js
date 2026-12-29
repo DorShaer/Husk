@@ -187,3 +187,21 @@ test('codex script tool calls replay as the command they ran', () => {
   assert.deepStrictEqual(tools[0].input, { command: 'ls "a b" `x`\ncat f' });
   assert.deepStrictEqual(tools.slice(0, 3).map((t) => t.output), ['no such file', '[image]', 'plain']);
 });
+
+test('pictures the user sent come back by id, from claude and codex logs', () => {
+  const kept = [];
+  const keepImage = (p) => { kept.push(p); return `id${kept.length}`; };
+  const claude = lines([
+    { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'QUJD' } }] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'REVG' } }] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'WFla' } }] }] } },
+  ]);
+  const said = transcriptToEvents('claude', claude, { keepImage }).filter((e) => e.type === 'user');
+  assert.deepEqual(said.map((e) => [e.text, e.images]), [['look', [{ mimeType: 'image/png', id: 'id1' }]], ['', [{ mimeType: 'image/jpeg', id: 'id2' }]]]);
+  assert.deepEqual(kept, [{ mimeType: 'image/png', data: 'QUJD' }, { mimeType: 'image/jpeg', data: 'REVG' }]);
+  assert.equal(fold(transcriptToEvents('claude', claude, { keepImage })).items[0].images[0].id, 'id3');
+  assert.equal(transcriptToEvents('claude', claude).filter((e) => e.type === 'user').length, 1);
+
+  const codex = lines([{ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'see' }, { type: 'input_image', image_url: 'data:image/png;base64,QUJD' }] } }]);
+  assert.deepEqual(transcriptToEvents('codex', codex, { keepImage: () => 'c1' })[0].images, [{ mimeType: 'image/png', id: 'c1' }]);
+});

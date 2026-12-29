@@ -94,7 +94,10 @@ test('what is typed while a chat restarts is neither lost nor sent twice', async
 test('a running command reads the same in the chat and the column, and stops from its card', async () => {
   await say('RUN_TOOL');
   await expect(pane.locator('.chat-typing-label')).toHaveText('Running');
-  await expect(win.locator('.cs-card.is-active .cs-card-state')).toHaveText('Running...');
+  // One sign for it everywhere: the thread, the step, the top bar and the column.
+  for (const place of ['.chat-pane.show .chat-typing', '.chat-pane.show .chat-tool-glyph', '#topbar-chatstat', '.cs-card.is-active']) await expect(win.locator(`${place} .working-bars:visible i`)).toHaveCount(4);
+  await expect(win.locator('#topbar-chatstat .tcs-dot')).toBeHidden();
+  await expect(win.locator('.cs-card.is-active .cs-card-bars')).toHaveAttribute('title', 'Running...');
   await pane.locator('.chat-tool-stop').click();
   await expect(pane.locator('.chat-tool')).toHaveAttribute('data-status', 'stopped');
   await expect(pane.locator('.chat-tool-stop')).toHaveCount(0);
@@ -252,8 +255,13 @@ test('scrolled up, the way back to the latest message is offered', async () => {
   await expect(pane.locator('.chat-jump')).toBeHidden();
   await expect(pane.locator('.chat-seek')).toBeHidden();
   await pane.locator('.chat-thread').evaluate((n) => { n.scrollTop = 0; });
-  // So is finding something said before, with its key.
-  await expect(pane.locator('.chat-seek')).toHaveText(process.platform === 'darwin' ? /⌘F/ : /Ctrl F/);
+  // So is finding something said before: an icon in the corner, away from the pill.
+  const seek = pane.locator('.chat-seek');
+  await expect(seek).toBeVisible();
+  await expect(seek).toHaveText('');
+  await expect(seek).toHaveAttribute('title', process.platform === 'darwin' ? /⌘F/ : /Ctrl F/);
+  const [icon, pill] = [await seek.boundingBox(), await pane.locator('.chat-jump').boundingBox()];
+  expect(icon.y + icon.height).toBeLessThan(pill.y);
   await pane.locator('.chat-seek').click();
   await expect(pane.locator('.find-bar input')).toBeFocused();
   await win.keyboard.press('Escape');
@@ -265,4 +273,94 @@ test('scrolled up, the way back to the latest message is offered', async () => {
   await pane.locator('.chat-jump').click();
   await expect(pane.locator('.chat-jump')).toBeHidden();
   expect(await pane.locator('.chat-thread').evaluate((n) => n.scrollHeight - n.scrollTop - n.clientHeight)).toBeLessThan(40);
+});
+
+test('a long message is cut with Show more and never scrolls inside its bubble', async () => {
+  const words = Array.from({ length: 400 }, (_, i) => `word${i}`).join(' ');
+  await say(words);
+  await say(Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n'));
+  await say('short enough');
+  await expect(pane.locator('.chat-item-user:not(.is-queued)')).toHaveCount(3);
+  const inner = (n) => pane.locator('.chat-user-text').nth(n);
+  const more = pane.locator('.chat-user-more');
+  await expect(more).toHaveCount(2);
+  for (const n of [0, 1]) {
+    const cut = (await inner(n).textContent()).length;
+    expect(cut).toBeLessThanOrEqual(601);
+    await more.nth(n).click();
+    await expect(more.nth(n)).toHaveText('Show less');
+    expect(await inner(n).evaluate((e) => [e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth, getComputedStyle(e).overflowY])).toEqual([0, 0, 'visible']);
+  }
+  await expect(inner(0)).toHaveText(words);
+  await more.nth(0).click();
+  await expect(more.nth(0)).toHaveText('Show more');
+  await expect(more.nth(0)).toBeInViewport();
+});
+
+test('a sent picture is still a picture after the window reloads', async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  await pane.locator('.chat-input').evaluate((input, data) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], 'shot.png', { type: 'image/png' }));
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, png);
+  await expect(pane.locator('.chat-attach-thumb')).toHaveCount(1);
+  await say('what is this');
+  await expect(pane.locator('.chat-item-text')).toHaveCount(1);
+  await win.reload();
+  const picture = pane.locator('.chat-item-user .chat-bubble-images img');
+  await expect(picture).toHaveAttribute('src', `data:image/png;base64,${png}`, { timeout: 20000 });
+  expect(await picture.evaluate((i) => i.naturalWidth)).toBe(1);
+  await expect(pane.locator('.chat-bubble-image-tile')).toHaveCount(0);
+});
+
+test('commands in a row read as named steps, fold when the reply moves on, and open from the time bar', async () => {
+  const say = (...events) => win.evaluate((list) => { const c = TABS.get(activeTabId).chat; list.forEach((e) => c.apply(e)); c.flush(); }, events);
+  const at = Date.now() - 60000;
+  const start = (n) => ({ type: 'tool', id: `c${n}`, title: 'Bash', kind: 'execute', status: 'running', detail: `echo ${n}`, input: { command: `cd /tmp && echo ${n}; ls "a;b"`, description: `Look at part ${n}` }, at: at + n * 1000 });
+  const end = (n, status = 'done', output = `out ${n}`) => ({ type: 'tool', id: `c${n}`, status, output, at: at + n * 1000 + 3000 });
+  await say({ type: 'user', text: 'go', at }, { type: 'turn_start' });
+  for (let n = 1; n <= 5; n++) await say(start(n), end(n, n === 2 ? 'error' : 'done', n === 2 ? Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n') : undefined));
+  await say(start(6));
+  const run = pane.locator('.chat-run');
+  await expect(run.locator('.chat-run-what')).toHaveText('Working, step 6');
+  await expect(run.locator('.chat-tool:visible .chat-tool-title')).toHaveText(['Look at part 3', 'Look at part 4', 'Look at part 5', 'Look at part 6']);
+  await expect(run.locator('.chat-tool-now:visible')).toHaveText('echo 6; ls "a;b"');
+  await expect(run.locator('.chat-tool-stop')).toHaveCount(1);
+  await run.locator('.chat-run-earlier').click();
+  await expect(run.locator('.chat-tool:visible')).toHaveCount(6);
+
+  // An edit is a step too, with what it added and took away beside its name.
+  await say(end(6), { type: 'tool', id: 'c7', title: 'Edit', kind: 'edit', status: 'done', input: { file_path: '/p/b.js', old_string: 'one\ntwo', new_string: 'one\n2\n3' }, at: at + 9000 });
+  await expect(run.locator('.chat-tool').last().locator('.chat-tool-count')).toHaveText('+2-1');
+  await run.locator('.chat-tool-head').last().click();
+  await expect(run.locator('.chat-tool-card:visible .chat-diff-line.is-add')).toHaveCount(2);
+  await run.locator('.chat-tool-head').last().click();
+  await run.locator('.chat-run-sum').click();
+  // One that comes with its own diffs stands alone, always in view.
+  await say({ type: 'tool', id: 'e', title: 'Edit', kind: 'edit', status: 'done', input: { file_path: '/p/a.js' }, diffs: [{ path: '/p/a.js', oldText: 'a', newText: 'b' }], at }, { type: 'text_final', text: 'Done with that.' });
+  await expect(run.locator('.chat-run-what')).toHaveText('7 steps');
+  await expect(run.locator('.chat-run-bad')).toHaveText('1 failed');
+  // Folded, it still shows which one failed and why, all of it beside the name.
+  const failed = run.locator('.chat-tool:visible');
+  await expect(failed.locator('.chat-tool-title')).toHaveText('Look at part 2');
+  await expect(failed.locator('.chat-tool-time')).toHaveText('Failed after 3s');
+  await expect(failed.locator('.chat-tool-now')).toHaveText('line 29');
+  const [name, verdict] = [await failed.locator('.chat-tool-text').boundingBox(), await failed.locator('.chat-tool-time').boundingBox()];
+  expect(verdict.x - (name.x + name.width)).toBeLessThan(30);
+  await expect(pane.locator('.chat-thread-inner > .chat-tool .chat-tool-title')).toHaveText('Edit a.js');
+  await expect(pane.locator('.chat-tool-diffs .chat-diff')).toBeVisible();
+
+  // The failed piece opens its step, on the last lines of what went wrong.
+  await run.locator('.chat-run-piece[data-state="error"]').click();
+  const card = run.locator('.chat-tool-card:visible');
+  await expect(card.locator('.chat-tool-where')).toHaveText('In /tmp');
+  await expect(card.locator('.chat-tool-label')).toHaveText(['Input', 'Output']);
+  await expect(card.locator('.chat-tool-failed')).toHaveText('Failed');
+  await expect(card.locator('.chat-tool-pre').first()).toHaveClass(/chat-tool-cmd/);
+  await expect(card.locator('.chat-tool-out')).toContainText('line 29');
+  await expect(card.locator('.chat-tool-out')).not.toContainText('line 3\n');
+  await card.getByRole('button', { name: 'Show all 30 lines' }).click();
+  await expect(card.locator('.chat-tool-out')).toContainText('line 0');
+  await expect(card.locator('.chat-tool-cmd')).toHaveText('echo 2\nls "a;b"');
 });

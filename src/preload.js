@@ -118,6 +118,8 @@ contextBridge.exposeInMainWorld('husk', {
     // Live chat children with their replay logs, for rebuilding tabs after a
     // renderer reload. -> { ok, sessions: [{ tabId, transport, sessionId, command, cwd, turnOpen, events }] }
     list: () => ipcRenderer.invoke('chat:list'),
+    // A picture sent earlier, by the id its event carries -> data URL | null
+    sentImage: (id) => ipcRenderer.invoke('chat:sentImage', String(id || '')),
     // Past session log as chat events, for resuming into Chat view with the
     // conversation shown. { agent, sessionId, cwd } -> { ok, agent, events, error? }
     history: (opts) => ipcRenderer.invoke('chat:history', opts || {}),

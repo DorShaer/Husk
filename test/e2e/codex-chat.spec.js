@@ -105,8 +105,8 @@ test('codex opens as a Husk thread and answers an approval', async () => {
     await expect(pane.locator('.chat-meta .chat-meta-line').filter({ hasText: /^Done/ })).toContainText('Done');
 
     // Native context stays below the input; the side panel keeps its terminal reading.
-    await win.evaluate(() => setStatusPane('work')); // eslint-disable-line no-undef
-    await expect(win.locator('#sp-pane-work .sp-ctxbar')).toHaveCount(0);
+    const context = win.locator('#sp-content .sp-row', { hasText: 'Context' });
+    await expect(context).toHaveCount(0);
     await expect(pane.locator('.chat-context-value')).toContainText('10%');
     expect(await pane.locator('.chat-context-window').evaluate((meter) => meter.previousElementSibling.classList.contains('chat-composer'))).toBe(true);
     expect(await pane.locator('.chat-context-window').evaluate((meter) => meter.getBoundingClientRect().bottom <= Math.min(innerHeight, meter.closest('.chat-pane').getBoundingClientRect().bottom))).toBe(true);
@@ -114,12 +114,11 @@ test('codex opens as a Husk thread and answers an approval', async () => {
       const tab = TABS.get(activeTabId);
       tab.mode = 'terminal';
       lastStats = { agentIsClaude: true, usage: { session: { ctxTokens: 20000, ctxWindow: 200000, ctxPct: 10 } } };
-      paintWorkPane();
+      refreshStatusline();
     });
-    await expect(win.locator('#sp-pane-work .sp-ctxbar')).toBeVisible();
-    await win.evaluate(() => { TABS.get(activeTabId).mode = 'chat'; paintWorkPane(); });
-    await win.evaluate(() => setStatusPane('status')); // eslint-disable-line no-undef
-    await expect(win.locator('#sp-content .sp-ctxbar')).toHaveCount(0);
+    await expect(context).toContainText('20K of 200K, 10%');
+    await win.evaluate(() => { TABS.get(activeTabId).mode = 'chat'; refreshStatusline(); });
+    await expect(context).toHaveCount(0);
     await win.screenshot({ path: path.join(REPO_ROOT, 'test-results', 'codex-chat.png') });
   } finally { await app.close(); }
 });
@@ -140,7 +139,6 @@ test('the footer and Status panel follow the focused chat, and chats reorder by 
 
     // The top bar names the focused chat's own tool and model.
     await expect(win.locator('#tcs-cli')).toHaveText('Gemini');
-    await win.evaluate(() => setStatusPane('status')); // eslint-disable-line no-undef
     await expect(win.locator('#sp-content')).toContainText('Gemini');
 
     await tabs.nth(0).click();

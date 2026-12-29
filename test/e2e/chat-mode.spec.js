@@ -369,7 +369,7 @@ test('an agent title names the tab, usage appears below the composer, and Yes / 
   await app.close();
 });
 
-test('the Sessions column lists live tabs with their state, + New adds a second card, and search filters', async () => {
+test('the Sessions column lists live tabs with their state, a new chat adds a second row, and search filters', async () => {
   const { homeDir, bin } = makeHome();
   const { app, win } = await launch(homeDir, bin);
   const pane = win.locator('.chat-pane.show');
@@ -382,17 +382,26 @@ test('the Sessions column lists live tabs with their state, + New adds a second 
   const live = col.locator('.cs-card[data-kind="live"]');
   await expect(live).toHaveCount(1);
   await expect(live.first()).toHaveClass(/is-active/);
-  await expect(live.first().locator('.cs-card-agent')).toHaveText('gemini');
+  // Each row names its project and its agent.
+  await expect(live.first().locator('.cs-card-tag')).not.toBeEmpty();
+  await expect(live.first().locator('.cs-card-agent')).toHaveText('Gemini');
 
   await pane.locator('.chat-input').fill('slow: write a greeting');
   await pane.locator('.chat-input').press('Enter');
   await expect(live.first()).toHaveAttribute('data-state', 'running');
-  await expect(live.first().locator('.cs-card-state')).toHaveText('Thinking...');
-  await expect(live.first().locator('.cs-card-excerpt')).toContainText('slow: write a greeting');
+  await expect(live.first().locator('.cs-card-bars')).toHaveAttribute('title', 'Thinking...');
   await expect(win.locator('#topbar-chatstat')).toHaveAttribute('data-state', 'working');
   await expect(win.locator('#tcs-state')).toHaveText(/^Working: /);
   await expect(live.first()).toHaveAttribute('data-state', 'needs');
-  await expect(live.first().locator('.cs-card-state')).toHaveText('Needs approval');
+  await expect(live.first().locator('.cs-card-state')).toHaveText('Needs you');
+  // The rest is told beside the row being pointed at, and leaves with the pointer.
+  await live.first().hover();
+  const peek = win.locator('.cs-peek');
+  await expect(peek.locator('strong')).toHaveText('slow: write a greeting');
+  await expect(peek.locator('.cs-peek-last')).toContainText('Needs approval');
+  await expect(peek.locator('dl')).toContainText('Gemini');
+  await win.locator('#topbar').hover();
+  await expect(peek).toBeHidden();
   await expect(win.locator('#tcs-state')).toHaveText('Waiting for you');
   await expect(win.locator('#tcs-act')).toHaveText('Respond');
   // Respond brings the open question into view and puts focus on its first answer.
@@ -403,30 +412,27 @@ test('the Sessions column lists live tabs with their state, + New adds a second 
   await expect(win.locator('#topbar-chatstat')).toHaveAttribute('data-state', 'idle');
   await expect(win.locator('#tcs-state')).toHaveText('Idle');
 
-  // + New opens a second tab, which gets its own card and becomes the active one.
-  await col.locator('#cs-new').click();
+  // + opens a second tab, which gets its own row and becomes the active one.
+  await win.locator('.chat-tab-new').click();
   await win.locator('#new-tab-menu').locator('[data-kind="chat"][data-cmd="gemini"]').click();
   await expect(win.locator('.chat-tab')).toHaveCount(2);
   await expect(live).toHaveCount(2);
   await expect(col.locator('.cs-card.is-active')).toHaveCount(1);
   await expect(col.locator('.cs-card.is-active .cs-card-title')).not.toHaveText('slow: write a greeting');
-  // The caret lists the agent CLIs a new chat can start with.
-  await col.locator('#cs-new-caret').click();
-  await expect(col.locator('#cs-agent-menu')).toBeVisible();
-  await expect(col.locator('#cs-agent-menu .cs-menu-item').first()).toBeVisible();
-  await win.keyboard.press('Escape');
-  await col.locator('.cs-title').click();
-  await expect(col.locator('#cs-agent-menu')).toBeHidden();
 
   // Search narrows by title and last line, and says so when nothing is left.
   const q = col.locator('#cs-q');
+  await expect(q).toBeHidden();
+  await col.locator('#cs-find').click();
+  await expect(q).toBeFocused();
   await q.fill('greet');
   await expect(live).toHaveCount(1);
   await expect(live.first().locator('.cs-card-title')).toHaveText('slow: write a greeting');
   await q.fill('no such chat anywhere');
   await expect(col.locator('.cs-card')).toHaveCount(0);
   await expect(col.locator('.cs-empty')).toHaveText('No sessions match.');
-  await q.fill('');
+  await q.press('Escape');
+  await expect(q).toBeHidden();
   await expect(live).toHaveCount(2);
 
   // A card switches tabs.
@@ -475,24 +481,21 @@ test('a tool row opens into its card, Formatted and Raw switch, the top bar coun
   // The tool is a light row while it waits on the permission.
   const tool = pane.locator('.chat-tool');
   await expect(tool).toHaveAttribute('data-waiting', '1');
-  await expect(tool.locator('.chat-tool-verb')).toHaveText('Running:');
+  await expect(tool.locator('.chat-tool-time')).toHaveText('Needs approval');
   await expect(tool.locator('.chat-tool-card')).toBeHidden();
   await tool.locator('.chat-tool-head').click();
   const card = tool.locator('.chat-tool-card');
   await expect(card).toBeVisible();
-  await expect(card.locator('.chat-pill-status')).toHaveText('Waiting for approval');
-  await expect(card.locator('.chat-pill-time')).toHaveText(/^\d\d:\d\d$/);
-  await expect(card.locator('.chat-tg-btn[data-view="formatted"]')).toHaveClass(/is-on/);
-  await expect(card.locator('.chat-tg-btn[data-side="input"]')).toHaveClass(/is-on/);
-  await expect(card.locator('.chat-tg-btn[data-side="output"]')).toBeDisabled();
+  await expect(card.locator('.chat-tool-state')).toHaveText('Waiting for approval');
   await expect(card.locator('.chat-kv-key')).toHaveText('patch');
   await expect(card.locator('.chat-kv-val')).toContainText('*** Add File: greeting.txt');
-  // Raw shows the input as JSON, Formatted brings the key and value back.
-  await card.locator('.chat-tg-btn[data-view="raw"]').click();
-  await expect(card.locator('.chat-tg-btn[data-view="raw"]')).toHaveClass(/is-on/);
+  // Raw shows the input as the agent sent it, and pressing it again brings the reading back.
+  const raw = card.getByRole('button', { name: 'Raw' });
+  await raw.click();
+  await expect(raw).toHaveAttribute('aria-pressed', 'true');
   await expect(card.locator('.chat-kv')).toHaveCount(0);
   await expect(card.locator('.chat-tool-raw')).toContainText('"*** Begin Patch\\n*** Add File: greeting.txt');
-  await card.locator('.chat-tg-btn[data-view="formatted"]').click();
+  await raw.click();
   await expect(card.locator('.chat-tool-raw')).toHaveCount(0);
   await expect(card.locator('.chat-kv-key')).toHaveText('patch');
   await win.screenshot({ path: path.join(REPO_ROOT, 'test-results', 'chat-crew-ember-waiting.png') });
@@ -500,10 +503,10 @@ test('a tool row opens into its card, Formatted and Raw switch, the top bar coun
   await pane.locator('.chat-perm .chat-perm-btn', { hasText: 'Yes' }).click();
   await expect(tool).toHaveAttribute('data-status', 'done');
   await expect(tool).not.toHaveAttribute('data-waiting', '1');
-  await expect(tool.locator('.chat-tool-verb')).toHaveText('Ran:');
-  await expect(card.locator('.chat-pill-status')).toHaveText('Done');
-  await card.locator('.chat-tg-btn[data-side="output"]').click();
-  await expect(card.locator('.chat-diff-line.is-add .chat-diff-text')).toHaveText('hello from husk');
+  await expect(tool.locator('.chat-tool-glyph')).toHaveAttribute('aria-label', 'Done');
+  await expect(card.locator('.chat-tool-state')).toHaveCount(0);
+  // What it changed stays in view, card open or not.
+  await expect(tool.locator('.chat-diff-line.is-add .chat-diff-text')).toHaveText('hello from husk');
   await expect(pane.locator('.chat-meta .chat-meta-line')).toContainText('Done');
 
   // Under the finished turn: copy and re-run. The agent terminal is a
@@ -562,8 +565,8 @@ test('a cold boot resumes the newest session into Chat by default', async () => 
   await pane.locator('.chat-input').fill('continue');
   await pane.locator('.chat-input').press('Enter');
   await expect(pane.locator('.chat-item-user')).toHaveCount(2);
-  // + New still opens a fresh chat beside it.
-  await win.locator('#cs-new').click();
+  // + still opens a fresh chat beside it.
+  await win.locator('.chat-tab-new').click();
   await win.locator('#new-tab-menu').locator('[data-kind="chat"][data-cmd="gemini"]').click();
   await expect(win.locator('.chat-tab')).toHaveCount(2);
   await expect(win.locator('.chat-pane.show .chat-item-user')).toHaveCount(0);
@@ -616,7 +619,7 @@ test('a past session card resumes into Chat with its history replayed above the 
   const past = col.locator(`.cs-card[data-kind="past"][data-session="${id}"]`);
   await expect(past).toBeVisible();
   await expect(past.locator('.cs-card-title')).toHaveText('Old greeting chat');
-  await expect(past.locator('.cs-card-agent')).toHaveText('copilot');
+  await expect(col.locator('.cs-group[data-kind="time"]')).toContainText('Old greeting chat');
   await past.click();
 
   await expect(win.locator('.chat-tab')).toHaveCount(2);

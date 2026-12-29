@@ -1504,7 +1504,6 @@ function restoreAppearanceSnapshot(snap) {
   applyTheme(snap.theme);
   applyAccent(snap.accent, snap.accentCustom);
   document.body.dataset.rail = snap.railExpanded ? 'expanded' : 'collapsed';
-  syncRailToggleTitle();
   bindPrefs();
   setTimeout(fitNow, 120);
 }
@@ -1525,7 +1524,6 @@ function previewAppearance(patch) {
   }
   if ('railExpanded' in patch) {
     document.body.dataset.rail = patch.railExpanded ? 'expanded' : 'collapsed';
-    syncRailToggleTitle();
     setTimeout(fitNow, 120);
   }
   // A preview that lands back on every saved value leaves nothing to save.
@@ -2369,7 +2367,6 @@ async function openNewChatTab(opts = {}) {
   if (tab.mode === 'chat') {
     chatHasInput = false;
     resetSpeechState();
-    clearSessionContext();
     tab.command = opts.command || (cfg && cfg.agentCommand) || null;
     // The welcome screen goes up before the agent is ready, so a prompt typed
     // into it waits on tab.chatStart rather than racing the start.
@@ -2385,7 +2382,6 @@ async function openNewChatTab(opts = {}) {
   const { cols, rows } = tab.term;
   chatHasInput = false;
   resetSpeechState();
-  clearSessionContext();
   tab.command = opts.command || (cfg && cfg.agentCommand) || null;
   tab.exited = false;
   tab.ptyStarted = true;
@@ -2435,7 +2431,6 @@ async function restartPty(opts = {}) {
   chatHasInput = false;
   tab.chatHasInput = false;
   resetSpeechState();
-  clearSessionContext();
   // First wipe so any earlier scrollback is gone before kill output starts.
   try { tab.term.reset(); } catch (_) { try { tab.term.clear(); } catch (_) {} }
   tab.command = command;
@@ -2544,12 +2539,11 @@ function sessionTitleUsable(title) {
   return true;
 }
 
-const THINKING_DOTS_HTML = '<span class="title-thinking"><span></span><span></span><span></span></span>';
-function showThinkingDots(el) {
+// Stands where a chat's name will be while the agent works out what to call it.
+function showNameComing(el) {
   if (!el) return;
   if (el._twTimer) { clearInterval(el._twTimer); el._twTimer = null; }
-  // eslint-disable-next-line no-unsanitized/property -- static indicator markup
-  el.innerHTML = THINKING_DOTS_HTML;
+  el.replaceChildren(window.HuskWorkingBars('title-thinking'));
 }
 
 // Type `full` into `el` character by character. A repaint during the
@@ -2661,10 +2655,10 @@ function renderTabStrip() {
     const label = document.createElement('span');
     label.className = 'chat-tab-label';
     if (!t.customTitle && !t.titleEarned && !sessionTitleUsable(t.title) && (t.mode === 'chat' ? t.chatRunning : t.promptSent)) {
-      // Name is brewing: breathing dots instead of the "Chat N" placeholder.
+      // Name is brewing: moving bars instead of the "Chat N" placeholder.
       // Only ever in place of a placeholder: a tab already named after its
       // first prompt keeps that name on every later turn.
-      showThinkingDots(label);
+      showNameComing(label);
     } else {
       label.textContent = baseName;
     }
@@ -3921,7 +3915,6 @@ async function restartChat(tab, opts = {}) {
   chatHasInput = false;
   tab.chatHasInput = false;
   resetSpeechState();
-  clearSessionContext();
   if (welcomeWanted() && !opts.skipWelcome && !history) $('#chat-empty').classList.add('show');
   const savedUi = tab.chat?.captureUi?.();
   await startChatForTab(tab);
@@ -3934,8 +3927,6 @@ async function restartChat(tab, opts = {}) {
 function renderChatModeToggle() {
   const tab = TABS.get(activeTabId) || null;
   const mode = tab ? tab.mode : preferredTabMode();
-  const footer = $('#sp-foot');
-  if (footer) footer.hidden = mode === 'chat';
   const wrap = $('#chat-mode-toggle');
   if (!wrap) return;
   const cmd = tabAgentCommand(tab);
@@ -4028,7 +4019,6 @@ function syncChatLayout() {
   const want = on || wanted || (currentPage === 'chat' && window.ChatCanvas?.isOpen()) ? 'collapsed' : (cfg.railExpanded === false ? 'collapsed' : 'expanded');
   if (document.body.dataset.rail !== want) {
     document.body.dataset.rail = want;
-    syncRailToggleTitle();
     setTimeout(fitNow, 120);
   }
 }
@@ -4072,10 +4062,6 @@ function csLiveCard(t) {
     if (items[k] && items[k].kind === 'user') { excerpt = String(items[k].text || ''); break; }
   }
   const st = csLiveState(t);
-  const chips = [];
-  const dir = csBase(chatWorkDir(t));
-  if (dir) chips.push(dir);
-  if (s.model) chips.push(window.HuskModels.label(s.model, s.models && s.models.available));
   return {
     key: `t:${t.id}`, live: true, tabId: t.id,
     sessionId: tabSessionId(t),
@@ -4083,7 +4069,7 @@ function csLiveCard(t) {
     mtime: t.csAt,
     title: displayTitle(t),
     state: st.kind, last: st.text, excerpt: csClip(excerpt, 120),
-    chips, active: t.id === activeTabId,
+    dir: csBase(chatWorkDir(t)), model: s.model ? window.HuskModels.label(s.model, s.models && s.models.available) : '', active: t.id === activeTabId,
     s: { id: t.agentId || '', mtime: t.csAt, originalCwd: chatWorkDir(t) },
   };
 }
@@ -4092,18 +4078,26 @@ function csPastCard(s, names) {
   const SVm = window.husk.sessionView;
   const agents = (typeof sx !== 'undefined' && sx.agents) ? sx.agents : { bySession: new Map(), byParent: new Map() };
   const sig = SVm.signal(s, agents);
-  const chips = [];
-  const dir = SVm.basename(SVm.sessionCwd(s));
-  if (dir) chips.push(dir);
-  if (s.model) chips.push(window.HuskModels.label(s.model, s.models && s.models.available));
   return {
     key: `s:${s.id}`, live: false, session: s, sessionId: s.id,
     agent: csBase(String(s.agent || 'agent').trim().split(/\s+/)[0]),
     mtime: s.mtime || 0,
     title: SVm.titleOf(s, names) || 'Untitled chat',
     state: sig ? sig.kind : '', last: csClip(SVm.scent(s, sig, names), 140), excerpt: '',
-    chips, active: false, s,
+    dir: SVm.basename(SVm.sessionCwd(s)), model: s.model ? window.HuskModels.label(s.model, s.models && s.models.available) : '', active: false, s,
   };
+}
+
+// The first moment of this week and of the one before, by the reader's own calendar.
+function csWeeks(now) {
+  let first = 1;
+  try { const l = new Intl.Locale(navigator.language); first = ((l.getWeekInfo ? l.getWeekInfo() : l.weekInfo) || {}).firstDay || 1; } catch (_) {}
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() - first + 7) % 7));
+  const start = d.getTime();
+  d.setDate(d.getDate() - 7);
+  return [start, d.getTime()];
 }
 
 function csModel() {
@@ -4122,46 +4116,34 @@ function csModel() {
     .sort((a, b) => b.mtime - a.mtime);
   const all = [...live, ...past];
   const labels = SVm.disambiguateTitles(all.map((c) => ({ title: c.title, agent: c.agent })));
-  all.forEach((c, i) => { c.displayTitle = labels[i] || c.title; });
-  const match = (c) => !q || `${c.displayTitle}\n${c.title}\n${c.agent}\n${c.last}\n${c.excerpt}`.toLowerCase().includes(q);
+  all.forEach((c, i) => { c.displayTitle = labels[i] || c.title; c.project = csProjectName(c); });
+  const hues = csTagHues(all.map((c) => c.project));
+  for (const c of all) c.hue = hues.get(c.project);
+  const match = (c) => !q || `${c.displayTitle}\n${c.title}\n${c.agent}\n${c.project}\n${c.last}\n${c.excerpt}`.toLowerCase().includes(q);
   const shownLive = live.filter(match);
   const shownPast = past.filter(match);
   const recent = new Set(shownPast.slice(0, CS_RECENT_MAX).map((c) => c.key));
 
-  // The user's folders first, in the order they made them, empty ones too, the
-  // way the Sessions page files them (config.sessionFolders and sessionFolderOf).
+  // What is open first, then the user's folders in the order they made them (empty
+  // ones too, config.sessionFolders and sessionFolderOf), then everything else by week.
   const groups = [];
   const filed = new Set();
-  const allShown = [...shownLive, ...shownPast];
+  if (shownLive.length) groups.push({ id: 'open', kind: 'open', name: 'Open now', cards: shownLive });
   for (const fo of folders) {
     if (!fo || typeof fo.id !== 'string' || !fo.id) continue;
-    const cards = allShown.filter((c) => c.sessionId && folderOf[c.sessionId] === fo.id);
+    const inside = (c) => c.sessionId && folderOf[c.sessionId] === fo.id;
+    const cards = shownPast.filter(inside);
     for (const c of cards) filed.add(c.key);
-    if (q && !cards.length) continue;
+    if (!cards.length && (q || shownLive.some(inside))) continue;
     const name = (typeof fo.name === 'string' && fo.name.trim()) ? fo.name.trim() : 'Folder';
     groups.push({ id: `f:${fo.id}`, kind: 'folder', name, cards });
   }
-  const unfiled = allShown.filter((c) => !filed.has(c.key));
-  const here = cs.currentCwd;
-  const inProject = (c) => c.live || (here && SVm.inCurrentProject(c.s, here));
-  const project = unfiled.filter((c) => inProject(c) && (c.live || recent.has(c.key)));
-  const rest = unfiled.filter((c) => !inProject(c) && recent.has(c.key));
-  const older = unfiled.filter((c) => !c.live && !recent.has(c.key));
-  if (project.length || !q) {
-    groups.push({ id: 'project', kind: 'project', name: csBase(here) || 'This project', cards: project, note: 'this project' });
-  }
-  // Day headings come from the Sessions page's own view model, so the two
-  // lists name a day the same way.
-  if (rest.length) {
-    const byId = new Map(rest.map((c) => [c.sessionId, c]));
-    const view = SVm.buildView(rest.map((c) => c.session), { now: Date.now(), groupBy: 'day', olderOpen: true, names });
-    for (const g of (view && view.groups) || []) {
-      const cards = [];
-      for (const e of g.rows || []) {
-        for (const ss of [e.s, ...(e.sibs || [])]) { const card = ss && byId.get(ss.id); if (card) cards.push(card); }
-      }
-      if (cards.length) groups.push({ id: g.id, kind: 'day', name: g.name, cards: cards.sort((x, y) => y.mtime - x.mtime) });
-    }
+  const unfiled = shownPast.filter((c) => !filed.has(c.key));
+  const older = unfiled.filter((c) => !recent.has(c.key));
+  const [thisWeek, lastWeek] = csWeeks(Date.now());
+  for (const [id, name, from, to] of [['week', 'This week', thisWeek, Infinity], ['lastweek', 'Last week', lastWeek, thisWeek], ['earlier', 'Earlier', -Infinity, lastWeek]]) {
+    const cards = unfiled.filter((c) => recent.has(c.key) && c.mtime >= from && c.mtime < to);
+    if (cards.length) groups.push({ id, kind: 'time', name, cards });
   }
   if (older.length) groups.push({ id: 'older', kind: 'older', name: 'Older sessions', cards: older });
   return { groups, empty: !shownLive.length && !shownPast.length };
@@ -4209,32 +4191,77 @@ function csCardEl(c) {
     if (live) window.huskChatActions(live.id, b);
     else if (saved) offerSavedHandoff(saved, b);
   });
-  const top = csEl('div', 'cs-card-top');
-  top.appendChild(csEl('span', 'cs-card-agent', c.agent));
-  const when = window.husk.sessionView.formatWhen(c.mtime, Date.now());
-  const time = csEl('span', 'cs-card-time', c.live ? (when.label === 'now' ? 'now' : when.label) : when.label);
-  if (when.title) time.title = when.title;
-  top.appendChild(time);
-  b.appendChild(top);
-  b.appendChild(csEl('div', 'cs-card-title', c.displayTitle || c.title));
-  if (c.last || c.excerpt) {
-    const last = csEl('div', 'cs-card-last');
-    if (c.live) {
-      if (c.state === 'needs' || c.state === 'running') last.appendChild(csEl('span', 'cs-card-dot'));
-      last.appendChild(csEl('span', 'cs-card-state', c.last));
-      if (c.excerpt) last.appendChild(csEl('span', 'cs-card-excerpt', ` · ${c.excerpt}`));
-    } else {
-      last.appendChild(csEl('span', 'cs-card-excerpt', c.last));
-    }
-    b.appendChild(last);
+  const title = c.displayTitle || c.title;
+  const [project, agent] = [c.project, window.husk.sessionView.agentLabel(c.agent)];
+  const when = window.husk.sessionView.formatWhen(c.mtime, Date.now()).label;
+  const meta = csEl('span', 'cs-card-meta');
+  if (project) {
+    const tag = csEl('span', 'cs-card-tag', project);
+    tag.style.setProperty('--tag-hue', c.hue);
+    meta.appendChild(tag);
   }
-  if (c.chips.length) {
-    const chips = csEl('div', 'cs-chips');
-    for (const t of c.chips) chips.appendChild(csEl('span', 'cs-chip', t));
-    b.appendChild(chips);
+  meta.appendChild(csEl('span', 'cs-card-agent', agent));
+  let end = csEl('span', 'cs-card-time', when);
+  if (c.state === 'needs' || c.state === 'blocked') end = csEl('span', 'cs-card-state', 'Needs you');
+  else if (c.state === 'exited' || c.state === 'failed') end = csEl('span', 'cs-card-state', c.state === 'exited' ? 'Exited' : 'Failed');
+  else if (c.state === 'running') {
+    end = window.HuskWorkingBars('cs-card-state cs-card-bars');
+    end.title = c.last || 'Working';
   }
-  b.title = c.displayTitle || c.title;
+  meta.appendChild(end);
+  b.append(csEl('span', 'cs-card-title', title), meta);
+  b.setAttribute('aria-label', [title, project, agent, c.state === 'running' || c.state === 'needs' ? c.last : when].filter(Boolean).join(', '));
   return b;
+}
+
+// The folder a session runs in, by name. The home folder is nobody's project.
+function csProjectName(c) {
+  const dir = c.live ? chatWorkDir(TABS.get(c.tabId)) : window.husk.sessionView.sessionCwd(c.s);
+  return dir && dir === huskHome ? 'Home' : c.dir;
+}
+// Each project's colour. A name asks for the same one every time and takes the next
+// free one when another project has it, so two look alike only once all are in use.
+const CS_TAG_HUES = [235, 145, 285, 55, 185, 335, 95, 20];
+function csTagHues(names) {
+  const hues = new Map();
+  for (const name of [...new Set(names)].filter(Boolean).sort()) {
+    let at = 0;
+    for (const ch of name) at = (at * 31 + ch.codePointAt(0)) >>> 0;
+    const free = CS_TAG_HUES.some((hue) => ![...hues.values()].includes(hue));
+    while (free && [...hues.values()].includes(CS_TAG_HUES[at % CS_TAG_HUES.length])) at++;
+    hues.set(name, CS_TAG_HUES[at % CS_TAG_HUES.length]);
+  }
+  return hues;
+}
+
+// The rest of what is known of a session, beside the row being pointed at.
+const csPeek = { el: null, timer: null, key: '' };
+function csPeekHide() {
+  clearTimeout(csPeek.timer);
+  csPeek.key = '';
+  if (csPeek.el) csPeek.el.hidden = true;
+}
+function csPeekShow(row) {
+  const c = row.isConnected && cs.byKey && cs.byKey.get(row.dataset.key);
+  if (!c) { csPeekHide(); return; }
+  if (!csPeek.el) {
+    csPeek.el = csEl('div', 'cs-peek');
+    csPeek.el.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(csPeek.el);
+  }
+  const when = window.husk.sessionView.formatWhen(c.mtime, Date.now());
+  const facts = csEl('dl');
+  for (const [name, value] of [['Agent', window.husk.sessionView.agentLabel(c.agent)], ['Model', c.model], ['Project', c.project], ['Last active', when.label === 'now' ? 'Now' : /^\d+m$/.test(when.label) ? `${when.label} ago` : when.label]]) {
+    if (value) facts.append(csEl('dt', '', name), csEl('dd', '', value));
+  }
+  const says = csEl('p', 'cs-peek-last', c.live ? [c.last, c.excerpt && `You said: ${c.excerpt}`].filter(Boolean).join('. ') : c.last);
+  says.dataset.state = c.state;
+  csPeek.el.replaceChildren(csEl('strong', '', c.displayTitle || c.title), ...(says.textContent ? [says] : []), facts);
+  csPeek.key = c.key;
+  csPeek.el.hidden = false;
+  const [at, column] = [row.getBoundingClientRect(), document.getElementById('chat-sessions').getBoundingClientRect()];
+  csPeek.el.style.left = `${column.right + 8}px`;
+  csPeek.el.style.top = `${Math.max(8, Math.min(at.top - 6, innerHeight - csPeek.el.offsetHeight - 8))}px`;
 }
 
 function csPaint() {
@@ -4243,8 +4270,12 @@ function csPaint() {
   if (!list || document.body.dataset.sessionsCol !== 'on') return;
   const model = csModel();
   const sig = JSON.stringify([cs.query, [...cs.open], model.groups.map((g) => [g.id, g.name, g.cards.map((c) =>
-    [c.key, c.title, c.state, c.last, c.excerpt, c.active, c.chips.join(','), Math.floor(c.mtime / 60000)])])]);
-  if (sig === cs.lastSig) return;
+    [c.key, c.displayTitle, c.state, c.last, c.active, c.project, c.hue, window.husk.sessionView.formatWhen(c.mtime, Date.now()).label])])]);
+  if (sig === cs.lastSig) {
+    // What only the card over the thread shows may still have moved on.
+    for (const g of model.groups) for (const c of g.cards) cs.byKey.set(c.key, c);
+    return;
+  }
   cs.lastSig = sig;
   const scroll = list.scrollTop;
   const frag = document.createDocumentFragment();
@@ -4271,20 +4302,24 @@ function csPaint() {
       head.appendChild(fi);
     }
     head.appendChild(csEl('span', 'cs-group-name', g.name));
-    head.appendChild(csEl('span', 'cs-group-count', g.cards.length));
+    if (folded) head.appendChild(csEl('span', 'cs-group-count', g.cards.length));
     sec.appendChild(head);
     if (!folded) {
       const body = csEl('div', 'cs-group-body');
-      if (!g.cards.length) body.appendChild(csEl('div', 'cs-group-empty', g.kind === 'folder' ? 'Empty folder' : 'Nothing here yet'));
+      if (!g.cards.length) body.appendChild(csEl('div', 'cs-group-empty', 'Empty folder'));
       for (const c of g.cards) body.appendChild(csCardEl(c));
       sec.appendChild(body);
     }
     frag.appendChild(sec);
   }
+  const had = list.contains(document.activeElement) ? document.activeElement.dataset.key : '';
   list.replaceChildren(frag);
   list.scrollTop = scroll;
   cs.byKey = new Map();
   for (const g of model.groups) for (const c of g.cards) cs.byKey.set(c.key, c);
+  const rowOf = (key) => (key ? list.querySelector(`[data-key="${CSS.escape(key)}"]`) : null);
+  rowOf(had)?.focus({ preventScroll: true });
+  if (csPeek.key) { const row = rowOf(csPeek.key); if (row) csPeekShow(row); else csPeekHide(); }
 }
 
 function csSchedule() {
@@ -4433,16 +4468,6 @@ async function resumeIntoChat(d, { keepPage = false, forceChat = false } = {}) {
   return true;
 }
 
-function csCloseMenus() {
-  for (const id of ['cs-agent-menu', 'cs-kebab-menu']) { const m = document.getElementById(id); if (m) m.hidden = true; }
-  for (const id of ['cs-new-caret', 'cs-kebab']) { const b = document.getElementById(id); if (b) b.setAttribute('aria-expanded', 'false'); }
-}
-
-function csPaintAgentMenu() {
-  const menu = document.getElementById('cs-agent-menu');
-  if (menu) paintNewChatMenu(menu, csCloseMenus);
-}
-
 (function wireSessionsColumn() {
   const list = document.getElementById('cs-list');
   if (!list) return;
@@ -4468,42 +4493,29 @@ function csPaintAgentMenu() {
     csOpenPast(c.session);
   });
   const q = document.getElementById('cs-q');
-  if (q) q.addEventListener('input', () => { cs.query = q.value; csSchedule(); });
-  document.getElementById('cs-new')?.addEventListener('click', (e) => { csCloseMenus(); openNewTabMenu(e); });
-  document.getElementById('cs-new-caret')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const menu = document.getElementById('cs-agent-menu');
-    const opening = menu.hidden;
-    csCloseMenus();
-    if (!opening) return;
-    csPaintAgentMenu();
-    menu.hidden = false;
-    e.currentTarget.setAttribute('aria-expanded', 'true');
-    Promise.resolve(refreshAgentMenu()).then(() => { if (!menu.hidden) csPaintAgentMenu(); }).catch(() => {});
+  const findBtn = document.getElementById('cs-find');
+  const find = (on) => {
+    q.hidden = !on;
+    q.previousElementSibling.hidden = on;
+    findBtn.replaceChildren(csIcon(on ? ['M18 6 6 18', 'M6 6l12 12'] : ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Z', 'M20 20l-4-4']));
+    findBtn.title = on ? 'Close search' : 'Search sessions';
+    findBtn.setAttribute('aria-label', findBtn.title);
+    if (on) q.focus();
+    else if (q.value) { q.value = ''; cs.query = ''; csSchedule(); }
+  };
+  find(false);
+  findBtn.addEventListener('click', () => find(q.hidden));
+  q.addEventListener('input', () => { cs.query = q.value; csSchedule(); });
+  q.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); find(false); findBtn.focus(); } });
+  list.addEventListener('mouseover', (e) => {
+    const row = e.target.closest('.cs-card');
+    clearTimeout(csPeek.timer);
+    if (!row) csPeekHide();
+    else csPeek.timer = setTimeout(() => csPeekShow(row), csPeek.key ? 0 : 300);
   });
-  document.getElementById('cs-kebab')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const menu = document.getElementById('cs-kebab-menu');
-    const opening = menu.hidden;
-    csCloseMenus();
-    if (!opening) return;
-    menu.hidden = false;
-    e.currentTarget.setAttribute('aria-expanded', 'true');
-  });
-  document.getElementById('cs-kebab-menu')?.addEventListener('click', (e) => {
-    const b = e.target.closest('.cs-menu-item');
-    if (!b) return;
-    csCloseMenus();
-    if (b.dataset.act === 'all') setPage('sessions');
-    if (b.dataset.act === 'refresh') { sessionsFetchInvalidate(); csLoad(); }
-    if (b.dataset.act === 'hide') document.getElementById('cs-collapse').click();
-  });
-  window.addEventListener('click', (e) => {
-    if (e.target.closest && (e.target.closest('.cs-menu') || e.target.closest('#cs-new-caret') || e.target.closest('#cs-kebab'))) return;
-    csCloseMenus();
-  });
-  const hide = () => { if (drawer === 'sessions') setDrawer(''); else setSessionsColumn(false); };
-  document.getElementById('cs-collapse')?.addEventListener('click', hide);
+  list.addEventListener('mouseleave', csPeekHide);
+  list.addEventListener('focusin', (e) => { if (e.target.matches('.cs-card:focus-visible')) csPeekShow(e.target); });
+  for (const type of ['focusout', 'scroll', 'click', 'contextmenu']) list.addEventListener(type, csPeekHide);
   document.getElementById('btn-sessions-col')?.addEventListener('click', toggleSessions);
   // A chat that was picked is what the drawer was opened for.
   document.getElementById('cs-list')?.addEventListener('click', (e) => { if (drawer === 'sessions' && e.target.closest('.cs-card') && !e.target.closest('button:not(.cs-card)')) setTimeout(() => setDrawer(''), 0); });
@@ -4903,16 +4915,6 @@ function setPage(name, opts = {}) {
 
 // Every rail item names the page it opens.
 $$('.rail-item').forEach((b) => b.addEventListener('click', () => { if (b.dataset.page) setPage(b.dataset.page); }));
-// Sidebar collapse/expand toggle: switches between the labeled rail (names) and
-// the icon-only rail. Persists the choice and refits the terminal.
-$('#rail-toggle')?.addEventListener('click', async () => {
-  const expanded = document.body.dataset.rail !== 'expanded';
-  document.body.dataset.rail = expanded ? 'expanded' : 'collapsed';
-  syncRailToggleTitle();
-  try { cfg = await window.husk.config.set({ railExpanded: expanded }); } catch (_) {}
-  setTimeout(fitNow, 120);
-});
-
 // Untrusted-folder banner, shown for Claude while the workspace folder is not
 // trusted. Trust is set only by the explicit one-click action.
 async function maybeShowTrustBanner() {
@@ -4978,12 +4980,6 @@ $$('.rail-item').forEach((b) => {
   if (t) { if (!b.getAttribute('aria-label')) b.setAttribute('aria-label', t); b.removeAttribute('title'); }
 });
 
-// Rail expand/collapse
-function syncRailToggleTitle() {
-  const t = $('#rail-toggle');
-  if (!t) return;
-  t.title = document.body.dataset.rail === 'expanded' ? 'Collapse sidebar' : 'Expand sidebar';
-}
 function syncStatusToggleTitle() {
   const t = $('#btn-status-toggle');
   if (!t) return;
@@ -5211,7 +5207,7 @@ async function refreshStats() {
 // ─── Status panel (semantic HTML, fed by stats:get) ────────────────────────────
 function fmtPct(n) { return Math.round(Number(n) || 0) + '%'; }
 // Format an ISO 8601 instant as "in 1h 23m" / "in 3d 5h" / "now".
-// Falls back to the raw string only if the input cannot be parsed at all.
+// The usage bell reads resets with it. Falls back to the raw string only if the input cannot be parsed at all.
 function fmtUntil(iso) {
   if (!iso) return '';
   const t = Date.parse(iso);
@@ -5245,19 +5241,7 @@ function fmtCtx(n) {
   if (v >= 1000) return Math.round(v / 1000) + 'K';
   return String(v);
 }
-// No-op: retained so existing call sites stay valid.
-function spInfo(_tip) { return ''; }
-
-// ─── Context meter ─────────────────────────────────────────────────────────────
-// Bucket colour ramp across the bar: the theme's own emerald, through its amber,
-// to its rose. `pos` is a 0-100 position ALONG the bar, so the bar reads calm on
-// the left and alarming on the right.
-function ctxBucketColor(pos) {
-  const p = Math.max(0, Math.min(100, pos));
-  return p <= 50
-    ? `color-mix(in srgb, var(--amber) ${Math.round(p * 2)}%, var(--emerald))`
-    : `color-mix(in srgb, var(--rose) ${Math.round((p - 50) * 2)}%, var(--amber))`;
-}
+// ─── Model names ───────────────────────────────────────────────────────────────
 // Friendly model name for the status readout, derived from the model id.
 // Strips the tier suffix and vendor prefix, then splits the rest into family
 // and version. A bare alias renders capitalized and gains its version once the
@@ -5299,28 +5283,6 @@ function prettyModelLabel(raw) {
   const cap = (w) => w.charAt(0).toUpperCase() + w.slice(1);
   const famDisp = /^gpt$/i.test(family) ? 'GPT' : cap(family);
   return [famDisp, ver.join('.'), tail.map(cap).join(' ')].filter(Boolean).join(' ');
-}
-
-// Build the discrete block meter. Filled cells take their gradient color from
-// their own position along the bar; trailing cells are the dim empty marker.
-function ctxBarHTML(pct, buckets = 26) {
-  const p = Math.max(0, Math.min(100, Number(pct) || 0));
-  const filled = Math.round(p / 100 * buckets);
-  let cells = '';
-  for (let i = 1; i <= buckets; i++) {
-    cells += i <= filled
-      ? `<div class="sp-ctxbar-cell" style="background:${ctxBucketColor(i / buckets * 100)};"></div>`
-      : '<div class="sp-ctxbar-cell sp-ctxbar-empty"></div>';
-  }
-  return `<div class="sp-ctxbar">${cells}</div>`;
-}
-// Percentage label color, matching the statusline thresholds.
-function ctxPctColor(pct) {
-  const p = Number(pct) || 0;
-  if (p >= 80) return 'var(--rose)';
-  if (p >= 60) return 'var(--amber)';
-  if (p >= 40) return 'var(--warn)';
-  return 'var(--emerald)';
 }
 
 // ─── Shell status bar ────────────────────────────────────────────────────────
@@ -5368,250 +5330,146 @@ function refreshShellStatusBar() {
   cwdEl.title = dir;
 }
 
+// The clock a limit's reset is told by: "at 22:59", with the day once it is not today.
+function clockPhrase(at) {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? `at ${time}` : `on ${d.toLocaleDateString([], { weekday: 'short' })} at ${time}`;
+}
+
+const spCount = (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`;
+// One labelled value. With go it is a button, and go names what pressing it does.
+function spRow(label, value, { go = '', act = '', title = '', html = '' } = {}) {
+  const body = `<span class="sp-label">${escapeHtml(label)}</span><span class="sp-value">${html || escapeHtml(value)}</span>`;
+  const hint = title ? ` title="${escapeAttr(title)}"` : '';
+  return go
+    ? `<button type="button" class="sp-row" data-act="${escapeAttr(act)}"${hint}>${body}<span class="sp-go">${escapeHtml(go)}</span></button>`
+    : `<div class="sp-row"${hint}>${body}</div>`;
+}
+// Resets read as time left until a dial is pressed, then as clock time.
+let spResetAsClock = false;
+function spDial(kind, name, limit, resetAt) {
+  const level = limit.pct >= 90 ? 'high' : limit.pct >= 75 ? 'close' : 'ok';
+  const reset = !limit.left ? '' : spResetAsClock ? `Resets ${clockPhrase(resetAt)}` : `Resets in ${window.HuskUsagePace.span(limit.left)}`;
+  const passed = limit.passed === null ? '' : `<circle class="sp-dial-passed" cx="62" cy="62" r="59.5" pathLength="100" style="stroke-dasharray:${limit.passed.toFixed(1)} 100"/>`;
+  return `<button type="button" class="sp-dial" data-act="dial-${kind}" data-level="${level}" title="Switch between time left and clock time">
+    <span class="sp-dial-face"><svg viewBox="0 0 124 124" aria-hidden="true"><circle class="sp-dial-bed" cx="62" cy="62" r="50"/><circle class="sp-dial-used" cx="62" cy="62" r="50" pathLength="100" style="stroke-dasharray:${limit.pct} 100"/>${passed}</svg>
+    <span class="sp-dial-mid"><b>${fmtPct(limit.pct)}</b><span>used</span></span></span>
+    <strong>${name}</strong><small>${escapeHtml(reset)}</small></button>`;
+}
+function spLimits(u, claudeTab, isCopilotAgent) {
+  const note = (text) => `<p class="sp-note">${escapeHtml(text)}</p>`;
+  if (!claudeTab) {
+    if (u.agentSession) return `<div class="sp-rows">${spRow(u.agentSession.label, fmtThousands(u.agentSession.value))}</div>`;
+    return note(isCopilotAgent ? 'Copilot does not report plan limits. Its session usage is below.' : 'Plan limits appear here when your CLI reports them.');
+  }
+  if (!u.cache_present) {
+    return note(u.plan_source_off ? 'Plan limits come from what the CLI reports in chat. The usage bell in the top bar lists them.' : 'Reading your plan limits. The first figures take a few seconds after launch.');
+  }
+  const now = Date.now();
+  const [h5At, weekAt] = [Date.parse(u.h5_reset || ''), Date.parse(u.week_reset || '')];
+  const h5 = window.HuskUsagePace.pace('h5', { pct: u.h5_pct, resetAt: h5At }, now);
+  const week = window.HuskUsagePace.pace('week', { pct: u.week_pct, resetAt: weekAt }, now);
+  const says = window.HuskUsagePace.verdict(h5, week, now, clockPhrase);
+  return `<div class="sp-dials">${spDial('h5', '5-hour limit', h5, h5At)}${spDial('week', 'Weekly limit', week, weekAt)}</div>
+    ${h5.passed === null && week.passed === null ? '' : '<div class="sp-key"><span>Used</span><span>Time passed</span></div>'}
+    ${says ? `<p class="sp-say${says.hot ? ' is-hot' : ''}">${escapeHtml(says.text)}</p>` : ''}`;
+}
+// A branch name breaks after a slash first, and inside a part only when it has to.
+function spBranch(name) {
+  return String(name).split(/(?<=\/)/).map((part) => `<span class="sp-part">${escapeHtml(part)}</span>`).join('');
+}
+
 async function refreshStatusline() {
   refreshShellStatusBar();
-  refreshArtifactPane();
   if (!lastStats) return;
   const s = lastStats;
-  const here = (s.location && s.location.city) || '';
-  const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  // Timezone comes from Intl locally, and stands in as the headline whenever
-  // geolocation did not resolve to a city.
-  let tz = '';
-  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) {}
-  // Pretty fallback: "Europe/London" -> "London", "America/New_York" -> "New York".
-  const tzPretty = tz.includes('/') ? tz.split('/').pop().replace(/_/g, ' ') : tz;
-  const headline = here || tzPretty || '';
-  const weatherStr = s.weather && s.weather.temp
-    ? `${s.weather.temp}°C${s.weather.condition ? ' · ' + s.weather.condition : ''}`
-    : '';
   const u = s.usage || {};
   // Stabilize the context reading: cache the last good one and fall back to it
   // when a mid-turn poll returns no session or ctxTokens===0. The next good
   // poll overwrites it, and activateTab() clears it on a session switch.
   if (u.session && u.session.ctxTokens > 0) lastGoodCtx = u.session;
-  // Context window is a Claude-session figure; for any other agent, do not
-  // fall back to a Claude session's cached ctx.
   // The poll names the focused tab's agent; the page-wide kind is for the
   // other pages, which follow the configured default.
   const claudeTab = typeof s.agentIsClaude === 'boolean' ? s.agentIsClaude : agentKindCache === 'claude';
-  const ctx = claudeTab ? ((u.session && u.session.ctxTokens > 0) ? u.session : lastGoodCtx) : null;
-  // The active model, read from the active agent's own session transcript and
-  // empty when no model is known, which hides the row. The CLI's own name for
-  // the model wins once the catalog has been read, with the id-derived name as
-  // the fallback until then.
-  const liveModel = chatTabModel(TABS.get(activeTabId));
-  const modelId = (liveModel && liveModel.id)
-    || (u.session && u.session.model)
-    || (claudeTab && ctx && ctx.model) || '';
-  const modelLabel = (liveModel && liveModel.label)
-    || (u.session && u.session.modelLabel)
-    || (claudeTab && ctx && ctx.modelLabel)
-    || prettyModelLabel(modelId);
-  // The active agent CLI (claude, codex, copilot, ...) and its version, so the
-  // Build section reflects whichever agent is selected, not a fixed one.
-  const agentLabel = (s.agent || 'claude').replace(/^\w/, (c) => c.toUpperCase());
+  // The active agent CLI (claude, codex, copilot, ...), so its version row
+  // reflects whichever agent is selected, not a fixed one.
+  const agentName = (s.agent || 'claude').replace(/^\w/, (c) => c.toUpperCase());
   const isCopilotAgent = String(s.agent || '').toLowerCase() === 'copilot';
-  // Workspace + git: vendor-neutral, the most glanceable state for a coding
-  // session. Branch with ahead/behind arrows and a dirty-file count.
   const ws = s.workspace || {};
   const g = ws.git || {};
-  const abParts = [];
-  if (g.ahead) abParts.push(`↑${g.ahead}`);
-  if (g.behind) abParts.push(`↓${g.behind}`);
-  const branchLabel = `${g.branch || 'detached'}${abParts.length ? ' ' + abParts.join(' ') : ''}`;
   const mcp = s.mcp || {};
+  const ses = u.session;
 
-  const html = `
-    <div class="sp-section">
-      <div class="sp-section-head"><span class="sp-h-icon">◷</span><span>Location &amp; Time</span></div>
-      <div class="sp-section-body">
-        ${headline ? `<div><strong>${escapeHtml(headline)}</strong></div>` : ''}
-        <div class="sp-row"><span class="sp-muted">Time ${spInfo('Your current local time.')}</span><span class="sp-mono">${time}</span></div>
-        ${weatherStr ? `<div class="sp-row"><span class="sp-muted">Weather ${spInfo('Current weather at your detected location.')}</span><span class="sp-mono">${escapeHtml(weatherStr)}</span></div>` : ''}
-      </div>
-    </div>
+  const repo = !ws.name ? '' : !g.isRepo
+    ? spRow('Branch', g.gitAvailable === false ? 'Git is not available' : 'Not a git repository')
+    : [
+      spRow('Branch', '', { html: spBranch(g.branch || 'detached'), go: g.branch ? 'Copy' : '', act: 'copy-branch', title: g.branch || '' }),
+      spRow('Commits', [g.ahead ? `${g.ahead} ahead` : '', g.behind ? `${g.behind} behind` : ''].filter(Boolean).join(', ') + (g.ahead || g.behind ? (g.upstream ? ` of ${g.upstream}` : '') : g.upstream ? `Up to date with ${g.upstream}` : 'Not published')),
+      spRow('Changes', g.dirty > 0 ? spCount(g.dirty, 'uncommitted file', 'uncommitted files') : 'None', g.dirty > 0 ? { go: 'Review', act: 'changes' } : {}),
+    ].join('');
 
-    ${ws.name ? `
-    <div class="sp-section">
-      <div class="sp-section-head"><span class="sp-h-icon">◫</span><span>Workspace</span></div>
-      <div class="sp-section-body">
-        <div class="sp-row sp-clickable" data-open="files"><span class="sp-muted">Project ${spInfo('The active project directory. Click to open the Files page.')}</span><span class="sp-mono sp-accent" title="${escapeHtml(ws.cwd || '')}">${escapeHtml(ws.name)}</span></div>
-        ${g.isRepo ? `
-        <div class="sp-row sp-branch-row"><span class="sp-muted">Branch ${spInfo('Current git branch, with commits ahead of / behind the upstream.')}</span><span class="sp-mono sp-branch" title="${escapeHtml(branchLabel)}"><span class="sp-branch-name">${escapeHtml(g.branch || 'detached')}</span>${abParts.length ? `<span class="sp-branch-sync">${escapeHtml(abParts.join(' '))}</span>` : ''}</span></div>
-        <div class="sp-row"><span class="sp-muted">Uncommitted changes ${spInfo('Uncommitted changes in the working tree (staged, unstaged, and untracked).')}</span><span class="sp-mono ${g.dirty > 0 ? 'sp-accent' : 'sp-muted'}">${g.dirty > 0 ? escapeHtml(g.dirty) + (g.dirty === 1 ? ' file' : ' files') : 'clean'}</span></div>
-        ` : `<div class="sp-row sp-tiny sp-muted">${g.gitAvailable === false ? 'Git is unavailable.' : 'Not a git repository.'}</div>`}
-      </div>
-    </div>` : ''}
+  const tool = (value, label, act) => `<button type="button" data-act="${act}"><b>${escapeHtml(value)}</b><span>${label}</span></button>`;
+  const tools = [
+    tool(s.skills, 'Skills', 'skills'),
+    s.hooksApplicable ? tool(s.hooks, 'Hooks', 'hooks') : '',
+    tool(s.workflows, 'Workflows', 'workflows'),
+    mcp.supported ? tool(`${mcp.enabled} of ${mcp.count}`, 'MCP running', 'mcp') : '',
+  ].join('');
 
-    <div class="sp-section">
-      <div class="sp-section-head"><span class="sp-h-icon">▣</span><span>Build</span></div>
-      <div class="sp-section-body">
-        <div class="sp-row"><span class="sp-muted">${escapeHtml(agentLabel)} ${spInfo('Installed CLI version of the active agent.')}</span><span class="sp-mono">${escapeHtml(s.agentVersion || 'unknown')}</span></div>
-        ${modelLabel ? `<div class="sp-row"><span class="sp-muted">Model ${spInfo('The AI model the active session is running.')}</span><span class="sp-mono sp-accent" title="${escapeHtml(modelId)}">${escapeHtml(modelLabel)}</span></div>` : ''}
-        <div class="sp-row"><span class="sp-muted">Husk ${spInfo('Installed Husk app version.')}</span><span class="sp-mono">${escapeHtml(s.huskVer || '0.2')}</span></div>
-      </div>
-    </div>
+  const use = TABS.get(activeTabId)?.mode === 'chat' ? null : focusedContextUse();
+  const pinned = pinnedAgentLabel();
+  const kept = (label, value) => (value ? spRow(label, fmtThousands(value)) : '');
+  const rows = [
+    // A native chat shows its own context meter under the message box.
+    use ? spRow('Context', `${fmtCtx(use.used)} of ${fmtCtx(use.size)}, ${fmtPct(use.pct)}`) : '',
+    ses ? spRow('Session', spCount(ses.turns, 'turn', 'turns') + (ses.partialTokens ? '' : `, ${fmtThousands(ses.tokens)} tokens`)) : '',
+    ...(ses && isCopilotAgent ? [
+      kept('Current tokens', ses.currentTokens), kept('Conversation', ses.conversationTokens), kept('Output tokens', ses.outputTokens), kept('Reasoning', ses.reasoningTokens),
+      ses.cacheReadTokens || ses.cacheWriteTokens ? spRow('Cache', `${fmtThousands(ses.cacheReadTokens || 0)} read, ${fmtThousands(ses.cacheWriteTokens || 0)} written`) : '',
+      ses.systemTokens || ses.toolDefinitionsTokens ? spRow('System, tools', `${fmtThousands(ses.systemTokens || 0)}, ${fmtThousands(ses.toolDefinitionsTokens || 0)}`) : '',
+      kept('Premium requests', ses.premiumRequests),
+      ses.apiDurationMs ? spRow('API time', fmtMs(ses.apiDurationMs)) : '',
+    ] : []),
+    u.api_cost ? spRow('API cost', `$${u.api_cost}`) : '',
+    u.extra_limit ? spRow('Extra usage', `$${u.extra_used} of $${u.extra_limit}`) : '',
+    u.session_cost ? spRow('Session cost', String(u.session_cost)) : '',
+    pinned ? spRow('Agents', pinned) : '',
+    spRow(`${agentName} version`, s.agentVersion || 'Unknown'),
+    spRow('Husk version', s.huskVer || ''),
+  ].join('');
 
-    <div class="sp-section">
-      <div class="sp-section-head"><span class="sp-h-icon">⌬</span><span>Tools</span></div>
-      <div class="sp-section-body">
-        <div class="sp-row sp-clickable" data-open="skills"><span class="sp-muted">Skills ${spInfo('Enabled skills are shared with supported agents and load when relevant. Click to open the library.')}</span><span class="sp-mono sp-accent">${escapeHtml(s.skills)}</span></div>
-        <div class="sp-row sp-clickable" data-open="workflows"><span class="sp-muted">Workflows ${spInfo('Saved Husk workflows. Click to open.')}</span><span class="sp-mono sp-accent">${escapeHtml(s.workflows)}</span></div>
-        ${s.hooksApplicable ? `<div class="sp-row sp-clickable" data-open="hooks"><span class="sp-muted">Hooks ${spInfo('Hooks the agent runs at lifecycle events. Click to open.')}</span><span class="sp-mono sp-accent">${escapeHtml(s.hooks)}</span></div>` : ''}
-        ${mcp.supported ? `<div class="sp-row sp-clickable" data-open="mcp"><span class="sp-muted">MCP ${spInfo('MCP servers running for the active agent, out of the total configured. Click to open the MCP page.')}</span><span class="sp-mono sp-accent">${escapeHtml(mcp.enabled)}${mcp.count > mcp.enabled ? `<span class="sp-muted"> / ${escapeHtml(mcp.count)}</span>` : ''}</span></div>` : ''}
-      </div>
-    </div>
-
-    <div class="sp-section">
-      <div class="sp-section-head"><span class="sp-h-icon">⏱</span><span>Usage</span></div>
-      <div class="sp-section-body">
-        ${claudeTab ? (u.cache_present ? `
-        <div class="sp-row"><span class="sp-muted">5 Hours Limit ${spInfo('Share of your rolling 5-hour usage allowance consumed.')}</span><span class="sp-mono">${fmtPct(u.h5_pct)}</span></div>
-        <div class="sp-progress"><div class="sp-progress-fill" style="width:${Math.min(100, u.h5_pct||0)}%"></div></div>
-        ${u.h5_reset ? `<div class="sp-row"><span class="sp-muted">Resets ${spInfo('When the 5-hour usage window resets.')}</span><span class="sp-mono" title="${escapeHtml(u.h5_reset)}">${escapeHtml(fmtUntil(u.h5_reset))}</span></div>` : ''}
-        <div class="sp-row" style="margin-top:6px;"><span class="sp-muted">Weekly Limit ${spInfo('Share of your weekly usage allowance consumed.')}</span><span class="sp-mono">${fmtPct(u.week_pct)}</span></div>
-        <div class="sp-progress"><div class="sp-progress-fill" style="width:${Math.min(100, u.week_pct||0)}%"></div></div>
-        ${u.week_reset ? `<div class="sp-row"><span class="sp-muted">Resets ${spInfo('When the weekly usage window resets.')}</span><span class="sp-mono" title="${escapeHtml(u.week_reset)}">${escapeHtml(fmtUntil(u.week_reset))}</span></div>` : ''}
-        ` : u.plan_source_off ? `
-        <div class="sp-row sp-tiny sp-muted">Plan limits come from what the CLI reports in chat. The usage bell in the top bar lists them.</div>
-        ` : `
-        <div class="sp-row"><span class="sp-muted">5h / Weekly</span><span class="sp-mono sp-muted">warming up…</span></div>
-        <div class="sp-row sp-tiny sp-muted">First sample takes a few seconds after launch, then refreshes automatically.</div>
-        `) : (u.agentSession ? `
-        <div class="sp-row"><span class="sp-muted">${escapeHtml(u.agentSession.label)} ${spInfo('Session usage reported by your CLI in its own status line.')}</span><span class="sp-mono sp-accent">${escapeHtml(fmtThousands(u.agentSession.value))}</span></div>
-        ` : `
-        <div class="sp-row sp-tiny sp-muted">${isCopilotAgent ? 'Copilot does not expose plan-limit percentages; showing session usage from its event log.' : 'Plan usage limits appear here when your CLI reports them.'}</div>
-        `)}
-        ${u.session ? `
-        <div class="sp-divider"></div>
-        <div class="sp-row"><span class="sp-muted">Session turns ${spInfo('Number of user and assistant messages exchanged in this session.')}</span><span class="sp-mono sp-accent">${escapeHtml(u.session.turns)}</span></div>
-        ${u.session.partialTokens ? '' : `<div class="sp-row"><span class="sp-muted">Session tokens ${spInfo('Estimated total tokens processed across this whole session (cumulative odometer, not the current context window).')}</span><span class="sp-mono sp-accent">~${escapeHtml(fmtThousands(u.session.tokens))}</span></div>`}
-        ${isCopilotAgent ? `
-        ${u.session.currentTokens ? `<div class="sp-row"><span class="sp-muted">Current tokens ${spInfo('Copilot-reported current token footprint for this session.')}</span><span class="sp-mono sp-accent">${escapeHtml(fmtThousands(u.session.currentTokens))}</span></div>` : ''}
-        ${u.session.conversationTokens ? `<div class="sp-row"><span class="sp-muted">Conversation tokens ${spInfo('Copilot-reported conversation tokens at last shutdown checkpoint.')}</span><span class="sp-mono">${escapeHtml(fmtThousands(u.session.conversationTokens))}</span></div>` : ''}
-        ${u.session.outputTokens ? `<div class="sp-row"><span class="sp-muted">Output tokens ${spInfo('Assistant output tokens recorded by Copilot.')}</span><span class="sp-mono">${escapeHtml(fmtThousands(u.session.outputTokens))}</span></div>` : ''}
-        ${u.session.reasoningTokens ? `<div class="sp-row"><span class="sp-muted">Reasoning tokens ${spInfo('Reasoning tokens recorded by Copilot for supported models.')}</span><span class="sp-mono">${escapeHtml(fmtThousands(u.session.reasoningTokens))}</span></div>` : ''}
-        ${u.session.cacheReadTokens || u.session.cacheWriteTokens ? `<div class="sp-row"><span class="sp-muted">Cache read/write ${spInfo('Prompt-cache tokens recorded by Copilot.')}</span><span class="sp-mono">${escapeHtml(fmtThousands(u.session.cacheReadTokens || 0))} / ${escapeHtml(fmtThousands(u.session.cacheWriteTokens || 0))}</span></div>` : ''}
-        ${u.session.systemTokens || u.session.toolDefinitionsTokens ? `<div class="sp-row"><span class="sp-muted">System/tools ${spInfo('System prompt and tool-definition token footprint Copilot reports.')}</span><span class="sp-mono">${escapeHtml(fmtThousands(u.session.systemTokens || 0))} / ${escapeHtml(fmtThousands(u.session.toolDefinitionsTokens || 0))}</span></div>` : ''}
-        ${u.session.premiumRequests ? `<div class="sp-row"><span class="sp-muted">Premium requests ${spInfo('Premium request count reported by Copilot.')}</span><span class="sp-mono sp-accent">${escapeHtml(fmtThousands(u.session.premiumRequests))}</span></div>` : ''}
-        ${u.session.apiDurationMs ? `<div class="sp-row"><span class="sp-muted">API time ${spInfo('Total API duration reported by Copilot.')}</span><span class="sp-mono">${escapeHtml(fmtMs(u.session.apiDurationMs))}</span></div>` : ''}
-        ` : ''}
-        ` : ''}
-        ${(u.api_cost || u.extra_used || u.session_cost) ? `
-        <div class="sp-divider"></div>
-        ${u.api_cost ? `<div class="sp-row"><span class="sp-muted">API ${spInfo('API dollars spent this session.')}</span><span class="sp-mono">$${escapeHtml(u.api_cost)}</span></div>` : ''}
-        ${u.extra_limit ? `<div class="sp-row"><span class="sp-muted">Extra ${spInfo('Extra usage dollars used versus your limit.')}</span><span class="sp-mono">$${escapeHtml(u.extra_used)}/$${escapeHtml(u.extra_limit)}</span></div>` : ''}
-        ${u.session_cost ? `<div class="sp-row"><span class="sp-muted">Session $ ${spInfo('Estimated cost of this session.')}</span><span class="sp-mono">${escapeHtml(String(u.session_cost))}</span></div>` : ''}
-        ` : ''}
-      </div>
-    </div>
-
-  `;
-
-  // eslint-disable-next-line no-unsanitized/property -- Template content is escaped or trusted static markup.
-  $('#sp-content').innerHTML = `<div class="sp-fit" id="sp-fit">${html}</div>`;
-  fitStatusContent();
-  // Wire click-to-open shortcuts
-  $$('#sp-content [data-open]').forEach((el) => {
-    el.addEventListener('click', () => {
-      const t = el.dataset.open;
-      if (t === 'skills') window.husk.fs.open(s.skillsDir);
-      else if (t === 'workflows') window.husk.fs.open(s.workflowsDir);
-      else if (t === 'hooks') window.husk.fs.open(s.hooksDir);
-      else if (t === 'files') setPage('files');
-      else if (t === 'mcp') setPage('mcp');
-    });
-  });
-}
-
-// Chromium's zoom level maps to a 1.2^level scale factor, which converts a
-// CSS-pixel measurement back to what it spans at Husk's base zoom.
-const ZOOM_STEP_BASE = 1.2;
-function userZoomRatio() {
-  const ui = window.husk && window.husk.ui;
-  if (!ui || typeof ui.zoomGet !== 'function' || typeof ui.zoomBase !== 'number') return 1;
-  try { return Math.pow(ZOOM_STEP_BASE, ui.zoomGet() - ui.zoomBase); } catch (_) { return 1; }
-}
-
-// Keep the Status text size consistent across agents: fit depends on the
-// panel height, not on how many rows a provider reports. Long status stacks
-// scroll once this shared size reaches its floor.
-const STATUS_FIT_FLOOR = 0.87;
-const STATUS_REFERENCE_HEIGHT = 900;
-function fitStatusContent() {
+  const html = `${spLimits(u, claudeTab, isCopilotAgent)}
+    ${repo ? `<div class="sp-rows">${repo}</div>` : ''}
+    <div class="sp-tools">${tools}</div>
+    <div class="sp-rows">${rows}</div>`;
   const box = $('#sp-content');
-  const fit = $('#sp-fit');
-  if (!box || !fit) return;
-  fit.style.transform = '';
-  fit.style.marginBottom = '';
-  fit.style.width = '';
-  const cs = getComputedStyle(box);
-  const avail = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-  if (avail <= 0) return; // panel collapsed or not laid out yet
-  const need = fit.scrollHeight;
-  const budget = avail * userZoomRatio();
-  const scale = Math.max(Math.min(budget / STATUS_REFERENCE_HEIGHT, 1), STATUS_FIT_FLOOR);
-  if (scale >= 1) return;
-  // Widening the wrapper by the same factor it is scaled by keeps the painted
-  // width at the panel's, so the shrink reads as vertical only.
-  fit.style.width = `${100 / scale}%`;
-  fit.style.transform = `scale(${scale})`;
-  // A transform leaves the layout box at full height, so pull the freed space
-  // back and #sp-content's scroll height matches what is painted.
-  fit.style.marginBottom = `${-(need * (1 - scale))}px`;
+  // Most polls change nothing, and a repaint would drop the focus and the hover.
+  if (!box || box.dataset.painted === html) return;
+  box.dataset.painted = html;
+  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.act : '';
+  // eslint-disable-next-line no-unsanitized/property -- Every value is escaped by spRow, spDial or here.
+  box.innerHTML = html;
+  if (focused) box.querySelector(`[data-act="${CSS.escape(focused)}"]`)?.focus();
 }
-
-// Re-fit whenever the panel itself resizes (window resize, collapse/expand).
-const spFitObserver = new ResizeObserver(() => fitStatusContent());
-if ($('#sp-content')) spFitObserver.observe($('#sp-content'));
-
-// ─── Context pane ────────────────────────────────────────────────────────────
-// The right column is a tabbed pane. Context holds what the session is pointed
-// at: the folder, its working tree, and the files handed to the agent. Status
-// holds the app readout. Panes keep their layout box while inactive, so their
-// content is measured and fitted before it is shown.
-let spPane = 'work';
-// Last working tree read, keyed by folder. Re-read only when the dirty count
-// moves, so the poll costs one process spawn per actual change.
-let workTree = { root: null, isRepo: false, files: [], dirty: -1 };
-const WORK_TREE_MAX = 12;
-const WORK_CONTEXT_MAX = 8;
-
-// Badge hue per working-tree state, drawn from the shared state tokens.
-const WORK_STATE = {
-  added: 'success',
-  untracked: 'success',
-  modified: 'warning',
-  'type-changed': 'warning',
-  renamed: 'running',
-  copied: 'running',
-  deleted: 'error',
-  conflicted: 'error',
-};
+$('#sp-content')?.addEventListener('click', (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (!act) return;
+  if (act.startsWith('dial-')) { spResetAsClock = !spResetAsClock; refreshStatusline(); }
+  else if (act === 'copy-branch') navigator.clipboard.writeText(lastStats.workspace.git.branch).then(() => toast('Branch name copied', 'success'), () => toast('Could not copy the branch name', 'error'));
+  else if (act === 'changes') { setPage('chat'); window.ChatCanvas.open({ tab: 'changes' }); }
+  else if (act === 'hooks') window.husk.fs.open(lastStats.hooksDir);
+  else setPage(act);
+});
 
 // Trim a path to its last three segments so a deep one still ends in the part
 // that names it.
-const WORK_PATH_SEGMENTS = 3;
+const SHORT_PATH_SEGMENTS = 3;
 function shortPath(p) {
   const parts = String(p || '').split('/').filter(Boolean);
-  if (parts.length <= WORK_PATH_SEGMENTS) return String(p || '');
-  return '…/' + parts.slice(-WORK_PATH_SEGMENTS).join('/');
+  if (parts.length <= SHORT_PATH_SEGMENTS) return String(p || '');
+  return '…/' + parts.slice(-SHORT_PATH_SEGMENTS).join('/');
 }
-
-function setStatusPane(name) {
-  spPane = name === 'status' ? 'status' : 'work';
-  $$('.sp-tab').forEach((t) => {
-    const on = t.dataset.pane === spPane;
-    t.classList.toggle('is-active', on);
-    t.setAttribute('aria-selected', on ? 'true' : 'false');
-  });
-  $$('.sp-pane').forEach((p) => p.classList.toggle('is-active', p.dataset.pane === spPane));
-  if (spPane === 'work') refreshWorkPane(true);
-  else fitStatusContent();
-  try { window.husk.config.set({ statusPane: spPane }); } catch (_) {}
-}
-$$('.sp-tab').forEach((t) => t.addEventListener('click', () => setStatusPane(t.dataset.pane)));
 
 // The names pinned to this chat, as one phrase.
 function pinnedAgentLabel() {
@@ -5636,22 +5494,6 @@ function workRoot() {
   return { path, name };
 }
 
-async function readWorkTree(root, dirty) {
-  if (!root) { workTree = { root: null, isRepo: false, files: [], dirty: -1 }; return; }
-  try {
-    const r = await window.husk.fs.gitStatus(root);
-    if (!r || !r.ok) { workTree = { root, isRepo: false, files: [], dirty }; return; }
-    const files = r.isRepo ? window.husk.text.parseGitStatus(r.porcelain) : [];
-    workTree = { root, isRepo: !!r.isRepo, files: files.filter((f) => f.status !== 'ignored'), dirty };
-  } catch (_) {
-    workTree = { root, isRepo: false, files: [], dirty };
-  }
-}
-
-const FILE_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
-const FOLDER_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>';
-const DROP_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
-
 // How full the focused chat's context window is. Claude's comes from its
 // transcript; any other chat reports its own as it runs.
 function focusedContextUse() {
@@ -5666,127 +5508,6 @@ function focusedContextUse() {
   const used = Number(live && live.used);
   const size = Number(live && live.size);
   return isFinite(used) && size > 0 ? { used, size, pct: used / size * 100 } : null;
-}
-
-function workPaneHTML() {
-  const { path, name } = workRoot();
-  const nativeChat = TABS.get(activeTabId)?.mode === 'chat';
-  const use = nativeChat ? null : focusedContextUse();
-  const windowGroup = use ? `
-      <section class="sp-work-group">
-        <div class="section-label sp-work-head"><span>Context window</span></div>
-        <div class="sp-row sp-ctx-head" title="Context window used">
-          <span class="sp-mono" style="color:${ctxPctColor(use.pct)}; font-weight:600;">${fmtPct(use.pct)}</span>
-          <span class="sp-mono sp-muted">${escapeHtml(fmtCtx(use.used))} / ${escapeHtml(fmtCtx(use.size))}</span>
-        </div>
-        ${ctxBarHTML(use.pct)}
-      </section>` : '';
-  const ws = (lastStats && lastStats.workspace) || {};
-  const g = ws.git || {};
-  const pinned = pinnedAgentLabel();
-  const ahead = [];
-  if (g.ahead) ahead.push(`↑${g.ahead}`);
-  if (g.behind) ahead.push(`↓${g.behind}`);
-  const branch = g.isRepo ? `${g.branch || 'detached'}${ahead.length ? ' ' + ahead.join(' ') : ''}` : '';
-
-  const meta = [
-    name ? (branch
-      ? `<span class="pill is-mono" data-state="muted">${escapeHtml(branch)}</span>`
-      : '<span class="pill" data-state="muted">Not a repository</span>') : '',
-    pinned ? `<span class="pill" data-state="running">${escapeHtml(pinned)}</span>` : '',
-  ].filter(Boolean).join('');
-  const project = (name
-    ? `<div class="sp-work-name">${FOLDER_ICON_SVG}<span title="${escapeAttr(path)}">${escapeHtml(name)}</span></div>
-       ${path ? `<div class="sp-work-path" title="${escapeAttr(path)}">${escapeHtml(path)}</div>` : ''}`
-    : `<div class="sp-work-empty">${FOLDER_ICON_SVG}No folder open yet</div>`)
-    + (meta ? `<div class="sp-work-meta">${meta}</div>` : '');
-
-  const changed = workTree.files.slice(0, WORK_TREE_MAX);
-  const changes = !workTree.isRepo
-    ? `<div class="sp-work-empty">${FILE_ICON_SVG}Not a repository, so no changes are tracked</div>`
-    : (changed.length
-      ? changed.map((f) => `
-        <div class="sp-work-row is-clickable" data-change="${escapeAttr(f.path)}" title="${escapeAttr(f.path)} · ${escapeAttr(f.status)} · click to hand it to the agent">
-          <span class="sp-work-badge" data-state="${escapeAttr(WORK_STATE[f.status] || 'muted')}">${escapeHtml(window.husk.text.gitBadge(f.status))}</span>
-          <span class="sp-work-file is-path">${escapeHtml(shortPath(f.path))}</span>
-        </div>`).join('')
-        + (workTree.files.length > changed.length
-          ? `<div class="sp-work-more">${workTree.files.length - changed.length} more not shown</div>` : '')
-      : `<div class="sp-work-empty">${FILE_ICON_SVG}Working tree clean</div>`);
-
-  const shared = sessionContext.slice(0, WORK_CONTEXT_MAX);
-  const context = shared.length
-    ? shared.map((f) => `
-      <div class="sp-work-row is-clickable" data-share="${escapeAttr(f.path)}" data-name="${escapeAttr(f.name)}" title="${escapeAttr(f.name)}, click to share it again">
-        ${FILE_ICON_SVG}
-        <span class="sp-work-file">${escapeHtml(f.name)}</span>
-        <button class="sp-work-drop" data-drop="${escapeAttr(f.path)}" type="button" title="Remove from this session" aria-label="Remove from this session">${DROP_ICON_SVG}</button>
-      </div>`).join('')
-      + (sessionContext.length > shared.length
-        ? `<div class="sp-work-more">${sessionContext.length - shared.length} more not shown</div>` : '')
-    : `<div class="sp-work-empty">${FILE_ICON_SVG}No files shared yet</div>`;
-
-  return `
-    <div class="sp-work">
-      <section class="sp-work-group">
-        <div class="section-label sp-work-head"><span>Project</span></div>
-        ${project}
-      </section>${windowGroup}
-      <section class="sp-work-group">
-        <div class="section-label sp-work-head"><span>Changes</span>${workTree.isRepo ? `<span class="section-label-count">${workTree.files.length}</span>` : ''}</div>
-        ${changes}
-      </section>
-      <section class="sp-work-group">
-        <div class="section-label sp-work-head"><span>In context</span><span class="section-label-count">${sessionContext.length}</span></div>
-        ${context}
-      </section>
-    </div>`;
-}
-
-function paintWorkPane() {
-  const pane = $('#sp-pane-work');
-  if (!pane) return;
-  // eslint-disable-next-line no-unsanitized/property -- Every interpolated field is escaped or static markup.
-  pane.innerHTML = workPaneHTML();
-  pane.querySelectorAll('[data-share]').forEach((el) => {
-    el.addEventListener('click', (e) => {
-      const drop = e.target.closest('[data-drop]');
-      if (drop) {
-        removeFromSessionContext(drop.dataset.drop);
-        window.husk.context.remove(drop.dataset.drop).catch(() => {});
-        toast(`Removed: ${el.dataset.name}`, 'success');
-        return;
-      }
-      attachFileToChat(el.dataset.share);
-    });
-  });
-  pane.querySelectorAll('[data-change]').forEach((el) => {
-    el.addEventListener('click', () => {
-      if (!workTree.root) return;
-      attachFileToChat(`${workTree.root}/${el.dataset.change}`);
-    });
-  });
-}
-
-// Repaint the Context pane. The working tree is re-read only when the dirty
-// count reported by the poll moves, or when the pane is opened.
-async function refreshWorkPane(force = false) {
-  if (!$('#sp-pane-work')) return;
-  const { path } = workRoot();
-  const ws = (lastStats && lastStats.workspace) || {};
-  const dirty = (ws.git && typeof ws.git.dirty === 'number') ? ws.git.dirty : -1;
-  // The tree costs a round trip, so it is re-read for the pane that is showing.
-  // The rest is local state, and painting it keeps the hidden pane true to the
-  // session for the moment it is opened.
-  if (spPane === 'work' && (force || path !== workTree.root || dirty !== workTree.dirty)) {
-    await readWorkTree(path, dirty);
-  }
-  paintWorkPane();
-}
-
-// Both panes read the same poll, so one call keeps whichever is open current.
-function refreshArtifactPane() {
-  refreshWorkPane().catch(() => {});
 }
 
 // ─── Projects page ─────────────────────────────────────────────────────────────
@@ -10209,7 +9930,7 @@ async function deactivateAllProfiles() {
 
 // The tool and the folder this chat runs in. A resumed session hands its own
 // pair over here, and they hold until preferences or the active project moves.
-// The status bar and the Context pane both read from it.
+// The status bar and the side panel both read from it.
 let chatSubBase = null;
 function setChatSubBase(base) {
   chatSubBase = base || null;
@@ -10217,8 +9938,7 @@ function setChatSubBase(base) {
 }
 
 function updateActiveChatProfile() {
-  refreshShellStatusBar();
-  refreshArtifactPane();
+  refreshStatusline();
 }
 
 // ── Delete, duplicate ───────────────────────────────────────────────────────
@@ -15237,11 +14957,6 @@ function initFilesCommandCenter() {
     attachFileToChat(joinRoot(fx.selected));
     toast('Added to the chat', 'success');
   });
-  $('#fx-act-context') && $('#fx-act-context').addEventListener('click', () => {
-    if (!fx.selected) return;
-    addToSessionContext({ name: fx.selected.split('/').pop(), path: joinRoot(fx.selected) });
-    toast('Added to agent context', 'success');
-  });
   // Editor wiring. The preview is always editable, so there is no edit toggle;
   // the user just clicks into the code and types.
   $('#fx-act-save') && $('#fx-act-save').addEventListener('click', () => fxSave(false));
@@ -15522,8 +15237,6 @@ function bindPrefs() {
   bindOrchestratorConfig();
   $('#pref-recap').checked = cfg.recap !== false;
   $('#pref-resume-last').checked = cfg.resumeLastOnLaunch !== false;
-  $('#pref-sessions-column').checked = sessionsColumnWanted();
-  $('#pref-status-panel').checked = !cfg.statusCollapsed;
   $('#pref-transcript-days').value = String(cfg.transcriptRetentionDays ?? 30);
   if (window.HuskUsageBell) window.HuskUsageBell.bindPrefs();
   $('#pref-theme').value = cfg.theme || 'midnight';
@@ -16151,13 +15864,6 @@ $('#pref-agent-name').addEventListener('change', async (e) => {
   toastRestart('Assistant name saved');
 });
 $('#pref-resume-last').addEventListener('change', async (e) => { cfg = await window.husk.config.set({ resumeLastOnLaunch: e.target.checked }); prefsSaved(); });
-$('#pref-sessions-column').addEventListener('change', (e) => { setSessionsColumn(e.target.checked); prefsSaved(); });
-$('#pref-status-panel').addEventListener('change', async (e) => {
-  cfg = await window.husk.config.set({ statusCollapsed: !e.target.checked });
-  document.body.dataset.status = e.target.checked ? 'expanded' : 'collapsed';
-  syncStatusToggleTitle();
-  prefsSaved();
-});
 // Show or hide the API key in place.
 $('#btn-pref-key-reveal')?.addEventListener('click', () => {
   const el = $('#pref-agent-api-key');
@@ -16214,7 +15920,6 @@ $('#pref-accent-hex').addEventListener('input', (e) => {
 $('#pref-rail').addEventListener('change', async (e) => {
   cfg = await window.husk.config.set({ railExpanded: e.target.checked });
   document.body.dataset.rail = e.target.checked ? 'expanded' : 'collapsed';
-  syncRailToggleTitle();
   prefsSaved();
 });
 $('#pref-appearance-save')?.addEventListener('click', saveAppearancePreview);
@@ -16501,37 +16206,11 @@ async function attachFileToChat(filePath) {
   }, 60);
 }
 
-// ─── "In context" list ──────────────────────────────────────────────────────────
-// Tracks files the user shared with the agent during this Husk session only.
-// The context directory on disk is never enumerated, so the pane reflects what
-// was shared with this agent now rather than everything ever written.
-const sessionContext = [];
-function addToSessionContext({ name, path }) {
-  if (!path) return;
-  // De-dup by path: if already present, move it to the top.
-  const idx = sessionContext.findIndex((f) => f.path === path);
-  if (idx !== -1) sessionContext.splice(idx, 1);
-  sessionContext.unshift({ name, path, sharedAt: Date.now() });
-  refreshContextList();
-}
-function removeFromSessionContext(filePath) {
-  const idx = sessionContext.findIndex((f) => f.path === filePath);
-  if (idx !== -1) sessionContext.splice(idx, 1);
-  refreshContextList();
-}
-function clearSessionContext() {
-  sessionContext.length = 0;
-  refreshContextList();
-}
-// Every share, drop and removal lands in the context pane's In context section.
-function refreshContextList() {
-  refreshArtifactPane();
-}
+// ─── Sharing files with the agent ───────────────────────────────────────────────
 async function attachContextSource(sourcePath, name, successLabel = 'Attached') {
   const result = await window.husk.fs.dropFile({ sourcePath, kind: 'context' });
   if (result.ok) {
     toast(`${successLabel}: ${name}`, 'success');
-    addToSessionContext({ name, path: result.dest });
     await attachFileToChat(result.dest);
   } else {
     toast(`Failed: ${result.error}`, 'error');
@@ -16546,7 +16225,6 @@ async function shareFilesViaPicker() {
     await attachContextSource(p, name);
   }
 }
-$('#btn-context-add').addEventListener('click', shareFilesViaPicker);
 
 // ─── Rail "Recent" sessions list ────────────────────────────────────────────────
 const RAIL_RECENT_MAX = 5;
@@ -16606,7 +16284,7 @@ function animateRecentTitles(wrap, sessions) {
       // (its name is brewing); a stale one keeps its placeholder text. One
       // already titled by its first message keeps that title.
       const active = Date.now() - (Number(s.mtime) || 0) < RAIL_NAMING_WINDOW_MS;
-      if (active && !sessionTitleUsable(s.title)) showThinkingDots(titleEl);
+      if (active && !sessionTitleUsable(s.title)) showNameComing(titleEl);
       continue;
     }
     // First paint of the generated name after the unnamed phase: type it in.
@@ -16676,7 +16354,7 @@ async function renderChatsPanelSessions() {
   }
 
   const btnAddCtx = $('#ce-btn-add-context');
-  if (btnAddCtx) btnAddCtx.addEventListener('click', () => { $('#btn-context-add')?.click(); });
+  if (btnAddCtx) btnAddCtx.addEventListener('click', shareFilesViaPicker);
 
   const btnPickTool = $('#ce-btn-pick-tool');
   if (btnPickTool) {
@@ -17959,7 +17637,6 @@ window.addEventListener('drop', async (e) => {
         announceInTerminal(`Skill installed: ${f.name}\r\n  → ${result.dest}\r\n  Click ↻ Restart to activate.`);
       } else {
         toast(`Added to the chat: ${f.name}`, 'success');
-        addToSessionContext({ name: f.name, path: result.dest });
         await attachFileToChat(result.dest);
       }
       if (currentPage === 'skills') renderSkills();
@@ -21589,7 +21266,6 @@ async function runOnboarding({ replay = false } = {}) {
     syncRailFold();
     document.body.dataset.rail = cfg.railExpanded === false ? 'collapsed' : 'expanded';
     syncChatLayout();
-    syncRailToggleTitle();
     closeNativeCard(signinTab, { silent: true });
     root.hidden = true;
     ac.abort();
@@ -21834,7 +21510,6 @@ async function boot() {
   applyLeftWidths();
   applyCanvasWidth();
   syncChatLayout();
-  syncRailToggleTitle();
   syncStatusToggleTitle();
 
   // What's new. First run shows the welcome tour and no What's new page;
@@ -21880,10 +21555,8 @@ async function boot() {
   // however long that spawn takes.
   refreshTopbarAgents();
   await refreshStats();
-  setStatusPane(cfg.statusPane === 'work' ? 'work' : 'status');
   refreshStatusline();
   refreshVoiceStatus();
-  refreshContextList();
   refreshRecentList();
   refreshProjectsState();
   if (reloadState && reloadState.page) {

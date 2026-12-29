@@ -38,6 +38,7 @@ const { resolveInside, isInside, realParentInside, realPathInside, isRemotePath 
 const { openCommand: bgOpenCommand, controlArgs: bgControlArgs, controlFailure: bgControlFailure } = require('./lib/bg-agent-open');
 const { isLive: agentIsLive, settle: agentSettle, waitingOn: agentWaitingOn, displayNeeds: agentDisplayNeeds } = require('./lib/agent-state');
 const { createChatRuntime } = require('./lib/chat-runtime');
+const { createChatImages } = require('./lib/chat-images');
 const UsageMonitor = require('./lib/usage-monitor');
 const { createBrain, FILE_MAX_BYTES: BRAIN_FILE_MAX_BYTES, withoutContext: withoutBrainContext } = require('./lib/brain');
 const ConfigSecrets = require('./lib/config-secrets');
@@ -1801,7 +1802,9 @@ ipcMain.handle('usage:get', () => {
   return { plan, daily: readDailyUsage() };
 });
 
+const chatImages = createChatImages();
 const chatRuntime = createChatRuntime({
+  keepImage: chatImages.keep,
   spawn: require('child_process').spawn,
   buildEnv: chatEnv,
   resolveExe: resolveAgentExe,
@@ -2117,6 +2120,8 @@ async function signedOutMessage(command) {
   return `${cli} is not signed in. Open a chat with ${cli} and type /login to sign in, then try again.`;
 }
 ipcMain.handle('chat:list', () => ({ ok: true, sessions: chatRuntime.list().map((c) => ({ ...c, connection: c.transport === 'openai' ? 'endpoint' : 'cli' })) }));
+// A picture sent in a chat, as a data URL, or null once it is no longer held.
+ipcMain.handle('chat:sentImage', (_e, id) => chatImages.get(id));
 // chat:history reads a past session's on-disk log and returns it as chat
 // events, so a resumed session opens in Chat view with its conversation
 // already on screen. Paths are built here from validated ids, never taken
@@ -2174,7 +2179,7 @@ function readSessionHistory({ agent, sessionId, cwd, tailBytes = HISTORY_TAIL_BY
       const nl = raw.indexOf('\n');
       raw = nl === -1 ? '' : raw.slice(nl + 1);
     }
-    const events = transcriptToEvents(a, raw);
+    const events = transcriptToEvents(a, raw, { keepImage: chatImages.keep });
     if (truncated) events.unshift({ type: 'status', text: 'Earlier messages in this session are not shown.' });
     return { ok: true, agent: a, events, truncated };
   } catch (err) {
@@ -5774,6 +5779,7 @@ async function gitSummary(cwd) {
       { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 2500 });
     const lines = out.split('\n');
     let branch = '';
+    let upstream = '';
     let ahead = 0;
     let behind = 0;
     let dirty = 0;
@@ -5783,13 +5789,14 @@ async function gitSummary(cwd) {
         // "## main...origin/main [ahead 2, behind 1]" or "## HEAD (no branch)"
         const head = ln.slice(3);
         branch = head.split(/\.\.\.| \(|\s\[/)[0].trim();
+        upstream = ((/\.\.\.(\S+)/.exec(head) || [])[1] || '').replace(/^[^/]+\//, '');
         const am = head.match(/ahead (\d+)/); if (am) ahead = Number(am[1]);
         const bm = head.match(/behind (\d+)/); if (bm) behind = Number(bm[1]);
       } else {
         dirty += 1;
       }
     }
-    return { isRepo: true, branch, ahead, behind, dirty };
+    return { isRepo: true, branch, upstream, ahead, behind, dirty };
   } catch (_) { return { isRepo: true, branch: '', ahead: 0, behind: 0, dirty: 0 }; }
 }
 

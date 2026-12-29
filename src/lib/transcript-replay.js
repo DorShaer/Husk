@@ -71,10 +71,30 @@ function systemTurnStatus(o, text) {
   return '';
 }
 
-// The user's words, with a label for each thing they pointed at on a page.
-function userEvent(raw) {
-  const labels = labelsIn(raw);
-  return Object.assign({ type: 'user', text: withoutContext(raw) }, labels.length ? { images: labels.map((label) => ({ label })) } : {});
+// The user's words, with a label for each thing they pointed at on a page and
+// the pictures they sent.
+function userEvent(raw, pictures = []) {
+  const images = [...labelsIn(raw).map((label) => ({ label })), ...pictures];
+  return Object.assign({ type: 'user', text: withoutContext(raw) }, images.length ? { images } : {});
+}
+
+// The pictures in a user message's blocks, as claude and codex log them. keepImage
+// holds the bytes and returns the id the event carries; without it they are left out.
+function picturesIn(content, keepImage) {
+  if (typeof keepImage !== 'function' || !Array.isArray(content)) return [];
+  const out = [];
+  for (const c of content) {
+    if (!c) continue;
+    let pic = null;
+    if (c.type === 'image' && c.source && c.source.type === 'base64') pic = { mimeType: str(c.source.media_type), data: str(c.source.data) };
+    else if (c.type === 'input_image') {
+      const m = /^data:([^;,]+);base64,/.exec(str(c.image_url));
+      if (m) pic = { mimeType: m[1], data: c.image_url.slice(m[0].length) };
+    }
+    const id = pic && keepImage(pic);
+    if (id) out.push({ mimeType: pic.mimeType, id });
+  }
+  return out;
 }
 
 function blockText(content) {
@@ -109,7 +129,7 @@ function parseLines(raw) {
 
 // ─── claude ──────────────────────────────────────────────────────────────────
 
-function claudeTranscriptToEvents(raw, { includeSidechains = false, unbounded = false } = {}) {
+function claudeTranscriptToEvents(raw, { includeSidechains = false, unbounded = false, keepImage } = {}) {
   const events = [];
   let turnOpen = false;
   let model = null;
@@ -148,11 +168,12 @@ function claudeTranscriptToEvents(raw, { includeSidechains = false, unbounded = 
       }
       const results = content.filter((c) => c && c.type === 'tool_result');
       for (const r of results) {
-        events.push(Object.assign({ type: 'tool', id: str(r.tool_use_id), status: r.is_error ? 'error' : 'done', output: blockText(r.content) }, unbounded ? timestampField(o) : {}));
+        events.push(Object.assign({ type: 'tool', id: str(r.tool_use_id), status: r.is_error ? 'error' : 'done', output: blockText(r.content) }, timestampField(o)));
       }
-      if (texts.length) {
+      const pictures = picturesIn(content, keepImage);
+      if (texts.length || pictures.length) {
         endTurn();
-        events.push(Object.assign(userEvent(texts.map((c) => str(c.text)).join('\n')), timestampField(o)));
+        events.push(Object.assign(userEvent(texts.map((c) => str(c.text)).join('\n'), pictures), timestampField(o)));
         turnOpen = true;
       }
       continue;
@@ -165,7 +186,7 @@ function claudeTranscriptToEvents(raw, { includeSidechains = false, unbounded = 
       if (!b || typeof b !== 'object') continue;
       if (b.type === 'text' && str(b.text).trim()) events.push(Object.assign({ type: 'text_final', text: str(b.text) }, timestampField(o)));
       else if (b.type === 'thinking' && str(b.thinking).trim()) { events.push({ type: 'thought', text: str(b.thinking) }); events.push({ type: 'block_end' }); }
-      else if (b.type === 'tool_use') events.push(Object.assign({ type: 'tool', id: str(b.id), title: str(b.name), kind: kindForTool(b.name), status: 'running', detail: toolDetail(b.name, b.input), input: b.input }, unbounded ? timestampField(o) : {}));
+      else if (b.type === 'tool_use') events.push(Object.assign({ type: 'tool', id: str(b.id), title: str(b.name), kind: kindForTool(b.name), status: 'running', detail: toolDetail(b.name, b.input), input: b.input }, timestampField(o)));
     }
   }
   endTurn();
@@ -303,19 +324,19 @@ function codexOutput(output) {
 
 // Codex rollouts include response items and UI events for the same messages.
 // Read response items when present so the conversation is not shown twice.
-function codexTranscriptToEvents(raw) {
+function codexTranscriptToEvents(raw, { keepImage } = {}) {
   const rows = parseLines(raw);
   const hasMessages = rows.some((o) => o.type === 'response_item' && o.payload && o.payload.type === 'message' && ['user', 'assistant'].includes(o.payload.role));
   const events = [];
   let turnOpen = false;
   const endTurn = () => { if (turnOpen) { events.push({ type: 'turn_end', stopReason: 'end_turn' }); turnOpen = false; } };
-  const message = (role, text, row) => {
-    if (!text.trim() || isSyntheticPrompt(text)) return;
+  const message = (role, text, row, pictures = []) => {
+    if ((!text.trim() && !pictures.length) || isSyntheticPrompt(text)) return;
     if (role === 'user') {
       // Codex records its instruction/environment preamble as user messages.
       if (/^\s*<(?:environment_context|permissions instructions|turn_aborted|user_instructions)(?:\s|>)/.test(text) || text.startsWith('# AGENTS.md instructions')) return;
-      const said = userEvent(text);
-      if (!said.text.trim()) return;
+      const said = userEvent(text, pictures);
+      if (!said.text.trim() && !pictures.length) return;
       endTurn();
       events.push(Object.assign(said, timestampField(row)));
     } else {
@@ -332,7 +353,7 @@ function codexTranscriptToEvents(raw) {
         const text = (Array.isArray(p.content) ? p.content : [])
           .filter((c) => c && ['text', 'input_text', 'output_text'].includes(c.type))
           .map((c) => str(c.text)).join('\n');
-        message(p.role, text, row);
+        message(p.role, text, row, p.role === 'user' ? picturesIn(p.content, keepImage) : []);
       } else if (p.type === 'function_call' || p.type === 'custom_tool_call') {
         let input = p.arguments || p.input;
         if (p.name === 'exec' && typeof input === 'string') {
@@ -356,11 +377,11 @@ function codexTranscriptToEvents(raw) {
 }
 
 // transcriptToEvents picks the parser by agent name.
-function transcriptToEvents(agent, raw) {
+function transcriptToEvents(agent, raw, opts) {
   const a = str(agent).toLowerCase();
   if (a === 'copilot') return copilotEventsToEvents(raw);
-  if (a === 'claude') return claudeTranscriptToEvents(raw);
-  if (a === 'codex') return codexTranscriptToEvents(raw);
+  if (a === 'claude') return claudeTranscriptToEvents(raw, opts);
+  if (a === 'codex') return codexTranscriptToEvents(raw, opts);
   return [];
 }
 

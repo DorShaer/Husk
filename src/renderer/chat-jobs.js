@@ -24,7 +24,7 @@ window.HuskChatJobs = (() => {
     root.hidden = true;
     const head = el('button', 'chat-jobs-head');
     head.type = 'button';
-    const beat = el('span', 'chat-jobs-beat');
+    const beat = window.HuskWorkingBars('chat-jobs-beat');
     const words = el('span', 'chat-jobs-words');
     const time = el('span', 'chat-jobs-time');
     head.append(beat, words, time, icon('down', 'chat-jobs-chev'));

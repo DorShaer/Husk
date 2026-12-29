@@ -37,6 +37,7 @@ function harness(options = {}) {
     platform: 'win32',
     controlTimeoutMs: 50,
     recordPrompt: options.recordPrompt,
+    keepImage: options.keepImage,
   });
   return { rt, spawned, events, exits, children };
 }
@@ -494,6 +495,16 @@ test('prompt sends pasted images on both wires and logs only their kinds', async
   const msg = c.stdinLines[c.stdinLines.length - 1];
   assert.deepEqual(msg.message.content, [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } }]);
   assert.equal((await rt.prompt({ tabId: 't2', text: '', images: [] })).ok, false);
+});
+
+test('the log names a sent picture by the id it is held under', async () => {
+  const kept = [];
+  const { rt } = harness({ keepImage: (p) => { kept.push(p.data); return 'id1'; } });
+  await rt.start({ tabId: 't1', command: 'claude', cwd: '/w' });
+  await rt.prompt({ tabId: 't1', text: 'look', images: [{ mimeType: 'image/png', data: 'QUJD' }, { label: 'Marked area' }] });
+  const logged = rt.list()[0].events.find((e) => e.type === 'user');
+  assert.deepEqual(kept, ['QUJD']);
+  assert.deepEqual(logged.images, [{ mimeType: 'image/png', id: 'id1' }, { mimeType: undefined, label: 'Marked area' }]);
 });
 
 test('claude: initialize lists the CLI models, set_model switches live with no restart, and a stopped child exits quietly', async () => {

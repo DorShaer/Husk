@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const LIMITS = { 'src/main.js': 14000, 'src/renderer/app.js': 24900 };
+const LIMITS = { 'src/main.js': 14000, 'src/renderer/app.js': 24500 };
 const SLACK = 500;
 
 test('the entry files do not grow', () => {

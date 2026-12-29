@@ -41,6 +41,7 @@
     rerun: [['path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }], ['path', { d: 'M3 3v5h5' }]],
     terminal: [['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }], ['path', { d: 'M7 9l3 3-3 3' }], ['path', { d: 'M12 15h5' }]],
     down: [['path', { d: 'M6 9l6 6 6-6' }]],
+    find: [['circle', { cx: '11', cy: '11', r: '7' }], ['path', { d: 'M20 20l-3.6-3.6' }]],
     open: [['path', { d: 'M14 4h6v6' }], ['path', { d: 'M20 4l-9 9' }], ['path', { d: 'M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4' }]],
     diff: [['path', { d: 'M12 4v9M7.5 8.5h9M7.5 19h9' }]],
     mark: [['path', { d: 'M9 4.5H6.5a2 2 0 0 0-2 2V9M15 4.5h2.5a2 2 0 0 1 2 2V9M9 19.5H6.5a2 2 0 0 1-2-2V15M11.5 11.5l8.5 3-3.7 1.8-1.8 3.7z' }]],
@@ -247,7 +248,7 @@
       case 'thought': return (it.open ? 'o' : 'c') + (it.final ? 'f' : '') + str(it.text).length + ':' + str(it.text).slice(-24);
       case 'tool': return [it.status, it.title, it.toolKind, it.detail, str(it.output).length,
         Array.isArray(it.diffs) ? it.diffs.length : 0, it.input === undefined ? 0 : 1,
-        Array.isArray(it.locations) ? it.locations.length : 0, waiting && waiting.has(it.id) ? 'w' : ''].join('|');
+        Array.isArray(it.locations) ? it.locations.length : 0, it.startedAt, it.endedAt, waiting && waiting.has(it.id) ? 'w' : ''].join('|');
       case 'permission': return str(it.decision) + '|' + (pending.indexOf(it.requestId) !== -1 ? 'p' : 'x');
       case 'plan': try { return JSON.stringify(it.entries || []); } catch (_) { return String(Date.now()); }
       case 'changes': return (Array.isArray(it.files) ? it.files.length : 0) + '|' + it.adds + '|' + it.dels;
@@ -478,9 +479,7 @@
     const typing = el('div', 'chat-typing');
     typing.setAttribute('role', 'status');
     typing.setAttribute('aria-live', 'polite');
-    const typingDots = el('span', 'chat-typing-dots');
-    for (let i = 0; i < 3; i++) typingDots.appendChild(el('i'));
-    typing.appendChild(typingDots);
+    typing.appendChild(window.HuskWorkingBars());
     const typingLabel = el('span', 'chat-typing-label', 'Thinking');
     typing.appendChild(typingLabel);
     const empty = el('div', 'chat-empty-hint');
@@ -650,7 +649,9 @@
       else face.appendChild(icon(im.kind === 'alert' ? 'alert' : 'mark'));
       face.appendChild(el('span', 'chat-mark-name', im.label));
       const full = im.dataUrl || (str(im.data).startsWith('data:') ? im.data : '');
-      if (full) { face.title = 'See the whole picture'; face.addEventListener('click', () => openImageLightbox(full)); } else face.disabled = true;
+      if (full) { face.title = 'See the whole picture'; face.addEventListener('click', () => openImageLightbox(full)); }
+      else if (im.id) { face.title = 'See the whole picture'; face.addEventListener('click', async () => openImageLightbox(await sentImage(im.id))); }
+      else face.disabled = true;
       chip.appendChild(face);
       if (remove) {
         const x = el('button', 'chat-mark-x');
@@ -1462,32 +1463,57 @@
 
     // ── items ──
 
-    // Thumbnails inside a bubble: live sends carry a data URL, a replayed log
-    // only the kind, which shows as a labelled tile.
+    async function sentImage(id) {
+      try { return await api.sentImage(id); } catch (_) { return null; }
+    }
+    // Thumbnails inside a bubble: live sends carry a data URL, a replayed log an
+    // id the picture is read by. One that is no longer held shows as a tile.
     function imageRow(images) {
+      const tile = () => el('span', 'chat-bubble-image-tile', 'Image no longer available');
       const wrap = el('div', 'chat-bubble-images');
       for (const im of images) {
         if (im && im.label) { wrap.appendChild(markChip(im)); continue; }
         if (im && im.dataUrl) { const img = document.createElement('img'); img.src = im.dataUrl; img.alt = 'Attached image'; makeViewable(img); wrap.appendChild(img); }
         else if (im && typeof im.data === 'string' && im.data.startsWith('data:')) { const img = document.createElement('img'); img.src = im.data; img.alt = 'Attached image'; makeViewable(img); wrap.appendChild(img); }
-        else wrap.appendChild(el('span', 'chat-bubble-image-tile', str(im && im.mimeType ? im.mimeType.replace('image/', '') : 'image')));
+        else if (im && im.id) {
+          const img = document.createElement('img'); img.alt = 'Attached image'; makeViewable(img); wrap.appendChild(img);
+          sentImage(im.id).then((src) => { if (src) img.src = src; else img.replaceWith(tile()); });
+        } else wrap.appendChild(tile());
       }
       return wrap;
     }
+    // Where a long message is cut: at PREVIEW_CHARS or PREVIEW_LINES, back to a word
+    // end. A message with only a little more than that is shown whole.
+    const PREVIEW_CHARS = 600, PREVIEW_LINES = 12;
+    function previewEnd(value) {
+      const lines = value.split('\n');
+      const byLines = lines.length > PREVIEW_LINES + 3 ? lines.slice(0, PREVIEW_LINES).join('\n').length : value.length;
+      if (byLines <= PREVIEW_CHARS) return byLines;
+      if (value.length <= PREVIEW_CHARS * 1.25) return byLines;
+      const space = value.slice(0, PREVIEW_CHARS).search(/\s\S*$/);
+      if (space > PREVIEW_CHARS * 0.8) return space;
+      return /[\uD800-\uDBFF]/.test(value[PREVIEW_CHARS - 1]) ? PREVIEW_CHARS - 1 : PREVIEW_CHARS;
+    }
     function userBubble(text) {
       const value = str(text);
+      const cut = previewEnd(value);
+      const short = cut < value.length ? value.slice(0, cut).trimEnd() + '…' : value;
       const bubble = el('div', 'chat-bubble');
-      const preview = el('div', 'chat-user-text', value.length > 2400 ? value.slice(0, 2400) + '...' : value);
+      const preview = el('div', 'chat-user-text', short);
       bubble.appendChild(preview);
-      if (value.length > 2400) {
+      if (cut < value.length) {
         const more = el('button', 'ghost-link chat-user-more', 'Show more');
         more.type = 'button'; more.setAttribute('aria-expanded', 'false');
         more.addEventListener('click', () => {
           const expanded = more.getAttribute('aria-expanded') !== 'true';
           more.setAttribute('aria-expanded', String(expanded));
-          preview.classList.toggle('is-expanded', expanded);
-          preview.textContent = expanded ? value : value.slice(0, 2400) + '...';
+          preview.textContent = expanded ? value : short;
           more.textContent = expanded ? 'Show less' : 'Show more';
+          // Opened at the end of the thread: stay on its first lines, not at the new end.
+          if (expanded) pinned = nearBottom();
+          // Folding a long message would otherwise leave the reader far below it.
+          if (!expanded) bubble.scrollIntoView({ block: 'nearest' });
+          syncJump();
         });
         bubble.appendChild(more);
       }
@@ -1563,12 +1589,32 @@
       return 'input';
     }
 
+    // Text shown up to a few lines, with a button for the rest, so nothing scrolls
+    // inside its own box. An error is at the end of what was printed, so it keeps the
+    // last lines.
+    const CLIP_LINES = 10;
+    function clipped(cls, value, { fromEnd = false, what = 'lines' } = {}) {
+      const text = cap(value).replace(/\n+$/, '');
+      const lines = text.split('\n');
+      const long = lines.length > CLIP_LINES + 4 || text.length > 4000;
+      const box = el('div', 'chat-clip');
+      const pre = el('pre', cls, long ? (fromEnd ? lines.slice(-CLIP_LINES).join('\n').slice(-2000).replace(/^\s*\n/, '') : lines.slice(0, CLIP_LINES).join('\n').slice(0, 2000)) : text);
+      box.appendChild(pre);
+      if (long) {
+        const more = el('button', 'ghost-link chat-clip-more', lines.length > CLIP_LINES ? `Show all ${lines.length} ${what}` : 'Show all of it');
+        more.type = 'button';
+        more.addEventListener('click', () => { pre.textContent = text; more.remove(); });
+        box.appendChild(more);
+      }
+      return box;
+    }
+
     function kvBlock(pairs) {
       const box = el('div', 'chat-kv');
       for (const [k, v] of pairs) {
         const row = el('div', 'chat-kv-row');
         row.appendChild(el('div', 'chat-kv-key', k));
-        row.appendChild(el('pre', 'chat-kv-val chat-tool-pre', cap(v)));
+        row.appendChild(clipped('chat-kv-val chat-tool-pre', v));
         box.appendChild(row);
       }
       return box;
@@ -1579,8 +1625,8 @@
       try { return JSON.stringify(v, null, 2); } catch (_) { return str(v); }
     }
 
-    const TOOL_VERB = { running: 'Running:', done: 'Ran:', error: 'Failed:', stopped: 'Stopped:' };
-    const TOOL_PILL = { running: 'Running', waiting: 'Waiting for approval', done: 'Done', error: 'Failed', stopped: 'Stopped' };
+    const TOOL_STATE = { running: 'Running', waiting: 'Waiting for approval', done: 'Done', error: 'Failed', stopped: 'Stopped' };
+    const steps = window.HuskToolSteps;
 
     // The file an edit call wrote, or '' when it names none.
     function writtenPath(it) {
@@ -1642,181 +1688,143 @@
       return box;
     }
 
-    // A tool call is one light line: a status glyph, a verb and what it ran.
-    // Pressing the line opens it in place into a card that shows the call two
-    // ways (Formatted or Raw) from either end (Input or Output).
+    // A tool call is one light line: a mark for how it is going, what it does in plain
+    // words, and how long it took. Pressing it opens the call itself in place: where it
+    // ran, what it was given, and what came back.
     function buildTool() {
       const item = el('div', 'chat-item chat-tool');
-      const created = new Date();
-      item.dataset.time = clock(created);
+      const row = el('div', 'chat-tool-row');
       const head = el('button', 'chat-tool-head');
       head.type = 'button';
       head.setAttribute('aria-expanded', 'false');
       const glyph = el('span', 'chat-tool-glyph');
       const text = el('span', 'chat-tool-text');
-      const verb = el('span', 'chat-tool-verb');
-      let shownPicture = '';
       const title = el('span', 'chat-tool-title');
       const detail = el('span', 'chat-tool-detail');
-      text.appendChild(verb);
-      text.appendChild(title);
-      text.appendChild(detail);
-      head.appendChild(glyph);
-      head.appendChild(text);
-      const diffs = el('div', 'chat-tool-diffs');
-      diffs.hidden = true;
-
-      const card = el('div', 'chat-tool-card');
-      card.hidden = true;
-      const bar = el('div', 'chat-tool-bar');
-      const timePill = el('span', 'chat-pill chat-pill-time', item.dataset.time);
-      timePill.title = created.toLocaleString();
-      const statusPill = el('span', 'chat-pill chat-pill-status');
-      bar.appendChild(timePill);
-      bar.appendChild(statusPill);
-      bar.appendChild(el('span', 'chat-tool-bar-gap'));
-      const toggle = (pairs, key) => {
-        const g = el('div', 'chat-tg');
-        g.setAttribute('role', 'group');
-        const btns = {};
-        for (const [value, label] of pairs) {
-          const b = el('button', 'chat-tg-btn', label);
-          b.type = 'button';
-          b.dataset[key] = value;
-          btns[value] = b;
-          g.appendChild(b);
-        }
-        return { g, btns };
-      };
-      const viewTg = toggle([['formatted', 'Formatted'], ['raw', 'Raw']], 'view');
-      const sideTg = toggle([['input', 'Input'], ['output', 'Output']], 'side');
-      viewTg.g.setAttribute('aria-label', 'How the call is shown');
-      sideTg.g.setAttribute('aria-label', 'Which end of the call is shown');
-      bar.appendChild(viewTg.g);
-      bar.appendChild(sideTg.g);
-      const body = el('div', 'chat-tool-body');
-      card.appendChild(bar);
-      card.appendChild(body);
-      const row = el('div', 'chat-tool-row');
+      const count = el('span', 'chat-tool-count');
+      const time = el('span', 'chat-tool-time');
+      text.append(title, detail);
+      // All of it follows the name, so what is said of a call is read with it.
+      head.append(glyph, text, count, time);
       const acts = el('span', 'chat-tool-acts');
       const halt = el('button', 'chat-tool-stop', 'Stop');
       halt.type = 'button';
       halt.title = 'Stop this command and the reply it belongs to';
       halt.addEventListener('click', () => { halt.disabled = true; doStop().then(() => { halt.disabled = false; }); });
       row.append(head, acts);
-      let actsKey = '';
-      item.appendChild(row);
-      item.appendChild(card);
-      item.appendChild(diffs);
+      // Under the name: the command itself while it runs, or why it failed.
+      const now = el('div', 'chat-tool-now');
+      now.hidden = true;
+      const card = el('div', 'chat-tool-card');
+      card.hidden = true;
+      const diffs = el('div', 'chat-tool-diffs');
+      diffs.hidden = true;
+      item.append(row, now, card, diffs);
 
       let last = null;
-      let lastWaiting = false;
       let dirty = true;
+      let raw = false;
+      let actsKey = '';
       let diffSig = '';
-      let view = 'formatted';
-      let side = 'input';
-      // Until the reader picks a side, the card opens on whichever side has
-      // content: ACP agents often send no rawInput and put everything in output.
-      let sidePicked = false;
-      const hasOutput = () => !!(last && (str(last.output) || (Array.isArray(last.diffs) && last.diffs.length)));
-      const hasInput = () => !!(last && last.input !== undefined && last.input !== null && str(prettyInput(last.input)).trim());
+      let shownPicture = '';
+      let counted = null;
+      let changed = [];
 
-      const syncToggles = () => {
-        for (const [v, b] of Object.entries(viewTg.btns)) { b.classList.toggle('is-on', v === view); b.setAttribute('aria-pressed', String(v === view)); }
-        for (const [v, b] of Object.entries(sideTg.btns)) { b.classList.toggle('is-on', v === side); b.setAttribute('aria-pressed', String(v === side)); }
-        sideTg.btns.output.disabled = !hasOutput();
+      const commandOf = (it) => {
+        const inp = it.input;
+        if (typeof inp === 'string') return it.toolKind === 'execute' ? inp : '';
+        return inp && typeof inp === 'object' && typeof inp.command === 'string' ? inp.command : '';
       };
-
-      const paintBody = () => {
+      const button = (label, run) => {
+        const b = el('button', 'chat-tool-btn', label);
+        b.type = 'button';
+        b.addEventListener('click', run);
+        return b;
+      };
+      const inputPart = (it, command) => {
+        const inp = it.input;
+        if (raw) { const json = rawJson(inp); return json ? clipped('chat-tool-pre chat-tool-raw', json) : null; }
+        if (command) return clipped('chat-tool-pre chat-tool-cmd', steps.commandParts(command).lines.join('\n'));
+        const edits = steps.editsOf(it);
+        if (edits.length) { const box = el('div', 'chat-tool-edits'); box.append(...edits.map(renderDiff)); return box; }
+        const pairs = [];
+        if (typeof inp === 'string') { if (inp) pairs.push([inputKey(it.toolKind), inp]); }
+        else if (inp && typeof inp === 'object') { for (const k of Object.keys(inp)) pairs.push([k, typeof inp[k] === 'string' ? inp[k] : rawJson(inp[k])]); }
+        else if (inp !== undefined && inp !== null) pairs.push([inputKey(it.toolKind), str(inp)]);
+        if (Array.isArray(it.locations) && it.locations.length > 1) pairs.push(['files', it.locations.join('\n')]);
+        return pairs.length ? kvBlock(pairs) : null;
+      };
+      const paintCard = () => {
         if (!last || !dirty) return;
         dirty = false;
-        if (!sidePicked) { side = (!hasInput() && hasOutput()) ? 'output' : 'input'; syncToggles(); }
-        body.replaceChildren();
-        const ds = Array.isArray(last.diffs) ? last.diffs : [];
-        if (side === 'input') {
-          const inp = last.input;
-          if (view === 'raw') {
-            const raw = rawJson(inp);
-            body.appendChild(raw ? el('pre', 'chat-tool-pre chat-tool-raw', cap(raw)) : el('div', 'chat-tool-none', 'No input'));
-          } else {
-            const pairs = [];
-            if (typeof inp === 'string') { if (inp) pairs.push([inputKey(last.toolKind), inp]); }
-            else if (inp && typeof inp === 'object') {
-              for (const k of Object.keys(inp)) {
-                const v = inp[k];
-                pairs.push([k, typeof v === 'string' ? v : rawJson(v)]);
-              }
-            } else if (inp !== undefined && inp !== null) pairs.push([inputKey(last.toolKind), str(inp)]);
-            if (Array.isArray(last.locations) && last.locations.length > 1) pairs.push(['files', last.locations.join('\n')]);
-            body.appendChild(pairs.length ? kvBlock(pairs) : el('div', 'chat-tool-none', 'No input'));
-          }
-        } else if (view === 'raw') {
-          const out = str(last.output);
-          const raw = out || (ds.length ? rawJson(ds) : '');
-          body.appendChild(raw ? el('pre', 'chat-tool-pre chat-tool-raw' + (last.status === 'error' ? ' is-error' : ''), cap(raw)) : el('div', 'chat-tool-none', 'No output'));
-        } else {
-          for (const d of ds) body.appendChild(renderDiff(d));
-          if (str(last.output)) body.appendChild(kvBlock([[last.status === 'error' ? 'error' : 'output', last.output]]));
-          if (last.status === 'error') for (const v of body.querySelectorAll('.chat-kv-val')) v.classList.add('is-error');
-          if (!body.firstChild) body.appendChild(el('div', 'chat-tool-none', last.status === 'running' ? 'Running...' : 'No output'));
+        const command = commandOf(last);
+        const failed = last.status === 'error';
+        const bar = el('div', 'chat-tool-bar');
+        const where = command ? steps.commandParts(command).where : '';
+        bar.appendChild(el('span', 'chat-tool-label', 'Input'));
+        bar.appendChild(el('span', 'chat-tool-where', where ? `In ${where}` : str(last.title) || 'Tool'));
+        if (item.dataset.waiting) bar.appendChild(el('span', 'chat-tool-state', TOOL_STATE.waiting));
+        bar.appendChild(el('span', 'chat-tool-bar-gap'));
+        const rawBtn = button('Raw', () => { raw = !raw; dirty = true; paintCard(); card.querySelector('.chat-tool-btn').focus(); });
+        rawBtn.setAttribute('aria-pressed', String(raw));
+        rawBtn.title = 'Show the call exactly as the agent sent it';
+        bar.appendChild(rawBtn);
+        if (command) {
+          const copy = button('Copy command', () => navigator.clipboard.writeText(command)
+            .then(() => { copy.textContent = 'Copied'; }, () => { copy.textContent = 'Could not copy'; })
+            .then(() => setTimeout(() => { copy.textContent = 'Copy command'; }, 1500)));
+          bar.appendChild(copy);
         }
+        const input = inputPart(last, command);
+        const said = str(last.output);
+        // A failure opens on the last lines, where the error usually is.
+        const output = said ? clipped('chat-tool-pre chat-tool-out' + (failed ? ' is-error' : ''), said, { fromEnd: failed }) : el('div', 'chat-tool-none', last.status === 'running' ? 'Nothing printed yet' : 'Nothing printed');
+        const outBar = el('div', 'chat-tool-bar chat-tool-bar-out');
+        outBar.appendChild(el('span', 'chat-tool-label', 'Output'));
+        if (failed) outBar.appendChild(el('span', 'chat-tool-failed', 'Failed'));
+        card.replaceChildren(bar, input || el('div', 'chat-tool-none', 'No input'), outBar, output);
       };
 
       const paintDiffs = () => {
         const ds = Array.isArray(last && last.diffs) ? last.diffs : [];
-        // Open, the card shows the diffs under Output, so the preview steps aside.
-        if (!card.hidden) { if (diffSig) { diffs.replaceChildren(); diffSig = ''; } diffs.hidden = true; return; }
         const nextSig = ds.map((d) => str(d.path) + ':' + str(d.newText).length + ':' + (d.oldText === null || d.oldText === undefined ? -1 : str(d.oldText).length)).join('|');
-        if (nextSig !== diffSig) {
-          diffSig = nextSig;
-          diffs.replaceChildren(...ds.map(renderDiff));
-        }
+        if (nextSig === diffSig) return;
+        diffSig = nextSig;
+        diffs.replaceChildren(...ds.map(renderDiff));
         diffs.hidden = !ds.length;
       };
 
-      head.addEventListener('click', () => {
-        card.hidden = !card.hidden;
-        head.setAttribute('aria-expanded', String(!card.hidden));
-        item.classList.toggle('is-expanded', !card.hidden);
-        dirty = true;
-        syncToggles();
-        paintDiffs();
-        if (!card.hidden) paintBody();
-      });
-      const onToggle = (e) => {
-        const b = e.target.closest('.chat-tg-btn');
-        if (!b || b.disabled) return;
-        if (b.dataset.view) view = b.dataset.view;
-        if (b.dataset.side) { side = b.dataset.side; sidePicked = true; }
-        dirty = true;
-        syncToggles();
-        paintBody();
+      const open = (on) => {
+        card.hidden = !on;
+        head.setAttribute('aria-expanded', String(on));
+        item.classList.toggle('is-expanded', on);
+        if (on) { dirty = true; paintCard(); }
       };
-      viewTg.g.addEventListener('click', onToggle);
-      sideTg.g.addEventListener('click', onToggle);
+      head.addEventListener('click', () => { open(card.hidden); holdRun(item); });
 
       return {
         el: item,
+        open: () => open(true),
         reveal(query) {
-          if (card.hidden) head.click();
-          const inside = () => body.textContent.toLowerCase().includes(query);
-          for (const s of ['input', 'output']) {
-            if (inside()) break;
-            if (!sideTg.btns[s].disabled) sideTg.btns[s].click();
-          }
+          if (card.hidden) open(true);
+          if (!card.textContent.toLowerCase().includes(query)) card.querySelectorAll('.chat-clip-more').forEach((b) => b.click());
+        },
+        tick() {
+          if (last && last.status === 'running' && last.startedAt && !item.dataset.waiting) time.textContent = steps.stepTime(Date.now() - last.startedAt);
         },
         update(it, pending, waiting) {
           last = it;
           dirty = true;
-          const status = TOOL_VERB[it.status] ? it.status : 'running';
+          const status = TOOL_STATE[it.status] ? it.status : 'running';
           const isWaiting = status === 'running' && !!(waiting && waiting.has(it.id));
-          item.dataset.status = it.status || 'running';
+          const shown = isWaiting ? 'waiting' : status;
+          item.dataset.status = status;
           if (isWaiting) item.dataset.waiting = '1'; else delete item.dataset.waiting;
-          if (isWaiting !== lastWaiting || !glyph.firstChild || glyph.dataset.state !== (isWaiting ? 'waiting' : status)) {
-            lastWaiting = isWaiting;
-            glyph.dataset.state = isWaiting ? 'waiting' : status;
-            glyph.replaceChildren(status === 'running' && !isWaiting ? el('span', 'chat-spin')
-              : icon(isWaiting ? 'lock' : status === 'done' ? 'check' : status === 'stopped' ? 'stop' : 'cross'));
+          if (glyph.dataset.state !== shown) {
+            glyph.dataset.state = shown;
+            glyph.setAttribute('role', 'img');
+            glyph.setAttribute('aria-label', TOOL_STATE[shown]);
+            glyph.replaceChildren(isWaiting ? icon('lock') : status === 'running' ? window.HuskWorkingBars() : el('span', 'chat-tool-dot'));
           }
           const file = status === 'done' && typeof o.onOpenFile === 'function' ? writtenPath(it) || picturePath(it) : '';
           const picture = picturePath(it);
@@ -1830,18 +1838,157 @@
             actsKey = wanted;
             acts.replaceChildren(...(wanted === 'stop' ? [halt] : file ? [openFileButton(file)] : []));
           }
-          verb.textContent = TOOL_VERB[status];
-          title.textContent = str(it.title) || 'Tool';
-          detail.textContent = str(it.detail);
-          head.title = [str(it.title), str(it.detail)].filter(Boolean).join('  ');
-          const pillKey = isWaiting ? 'waiting' : status;
-          statusPill.textContent = TOOL_PILL[pillKey];
-          statusPill.dataset.state = pillKey;
-          syncToggles();
+          const named = steps.stepName(it);
+          title.textContent = named.name;
+          detail.textContent = named.detail;
+          detail.hidden = !named.detail;
+          head.title = named.about;
+          const command = commandOf(it);
+          // All of it, cut only by the width: a part alone could read as something else.
+          now.textContent = status === 'error' ? steps.faultLine(it.output) : status === 'running' && !named.detail && command ? steps.commandParts(command).rest.replace(/\s+/g, ' ').slice(0, 400) : '';
+          now.hidden = !now.textContent;
+          if (it.input !== counted) { counted = it.input; changed = steps.editsOf(it).map((d) => lineDiff(d.oldText, d.newText)).flat(); }
+          const [added, removed] = ['+', '-'].map((sign) => changed.filter((op) => op[0] === sign).length);
+          count.replaceChildren(...(status === 'done' && changed.length ? [added && el('span', 'chat-diff-add', `+${added}`), removed && el('span', 'chat-diff-del', `-${removed}`)].filter(Boolean) : []));
+          // A moment is not worth a figure.
+          const took = it.startedAt && it.endedAt - it.startedAt >= 1000 ? steps.stepTime(it.endedAt - it.startedAt) : '';
+          time.textContent = isWaiting ? 'Needs approval' : status === 'error' ? (took ? `Failed after ${took}` : 'Failed') : status === 'stopped' ? 'Stopped' : took;
+          this.tick();
           paintDiffs();
-          if (!card.hidden) paintBody();
+          if (!card.hidden) paintCard();
         },
       };
+    }
+
+    // ── runs ──
+    // Calls made in a row stand as one block. While the agent works it shows the last
+    // few and the one going on; once the reply moves on it folds to a line. The bar
+    // beside that line has a piece per call, wider the longer it took.
+    const RUN_KEEP = 3;
+    const runs = new Map(); // key of a run's first call -> its block
+    let runSig = '';
+    function buildRun(key) {
+      const box = el('div', 'chat-run');
+      const top = el('div', 'chat-run-head');
+      const sum = el('button', 'chat-run-sum');
+      sum.type = 'button';
+      const mark = el('span', 'chat-run-mark');
+      const what = el('span', 'chat-run-what');
+      const took = el('span', 'chat-run-time');
+      const bad = el('span', 'chat-run-bad');
+      sum.append(mark, what, took, bad, icon('down', 'chat-run-chev'));
+      const strip = el('div', 'chat-run-strip');
+      top.append(sum, strip);
+      const earlier = el('button', 'chat-run-earlier');
+      earlier.type = 'button';
+      const body = el('div', 'chat-run-steps');
+      box.append(top, earlier, body);
+      const run = { key, el: box, body, group: null, held: null, all: false, sig: '' };
+      const isOpen = () => (run.held === null ? run.group.live : run.held);
+      const layout = () => {
+        const { items: members, calls, live } = run.group;
+        const on = isOpen();
+        box.classList.toggle('is-open', on);
+        // Folded, a run still shows the steps that failed.
+        body.classList.toggle('is-folded', !on);
+        body.hidden = !on && !calls.some((c) => c.status === 'error');
+        sum.setAttribute('aria-expanded', String(on));
+        const done = calls.filter((c) => c.status !== 'running');
+        const from = live && !run.all && done.length > RUN_KEEP ? members.indexOf(done[done.length - RUN_KEEP]) : 0;
+        members.forEach((it, i) => { const n = nodes.get(it.key); if (n) n.el.classList.toggle('is-earlier', i < from); });
+        const hidden = members.slice(0, from).filter((it) => it.kind === 'tool').length;
+        earlier.hidden = !on || !hidden;
+        earlier.textContent = `${hidden} earlier ${hidden === 1 ? 'step' : 'steps'}`;
+      };
+      sum.addEventListener('click', () => { run.held = !isOpen(); run.all = true; layout(); });
+      earlier.addEventListener('click', () => { run.all = true; layout(); });
+      run.hold = () => { run.held = true; layout(); };
+      run.tick = () => {
+        const at = Date.now();
+        const { calls, live } = run.group;
+        const timed = calls.some((c) => c.startedAt);
+        took.textContent = timed ? steps.stepTime(steps.busyMs(calls, at)) : '';
+        strip.hidden = !timed;
+        if (live) calls.forEach((c, i) => { if (c.status === 'running' && c.startedAt && strip.children[i]) strip.children[i].style.flexGrow = weight(c, at); });
+      };
+      // Long calls would leave no room for the short ones on a plain scale.
+      const weight = (c, at) => Math.sqrt(Math.max(250, c.startedAt ? (c.endedAt || at) - c.startedAt : 250)).toFixed(1);
+      run.update = (group, waiting) => {
+        run.group = group;
+        const { calls, live } = group;
+        const sig = calls.map((c) => c.key + c.status + (c.endedAt || '') + (waiting.has(c.id) ? 'w' : '')).join() + live;
+        if (sig !== run.sig) {
+          run.sig = sig;
+          const failed = calls.filter((c) => c.status === 'error').length;
+          mark.replaceChildren(live ? window.HuskWorkingBars() : icon('check'));
+          what.textContent = live ? `Working, step ${calls.length}` : `${calls.length} steps`;
+          bad.textContent = failed ? `${failed} failed` : '';
+          strip.replaceChildren(...calls.map((c) => {
+            const b = el('button', 'chat-run-piece');
+            b.type = 'button';
+            b.tabIndex = -1; // each step can be reached in the list itself
+            b.dataset.state = c.status;
+            b.style.flexGrow = weight(c, Date.now());
+            b.title = `${steps.stepName(c).name}${c.startedAt && c.endedAt ? `, ${steps.stepTime(c.endedAt - c.startedAt)}` : ''}`;
+            b.setAttribute('aria-label', b.title);
+            b.addEventListener('click', () => {
+              run.all = true; run.hold();
+              const n = nodes.get(c.key);
+              if (n) { n.open(); n.el.scrollIntoView({ block: 'nearest' }); }
+            });
+            return b;
+          }));
+        }
+        layout();
+        run.tick();
+      };
+      return run;
+    }
+    // A step the reader opened keeps its run open.
+    function holdRun(node) {
+      for (const run of runs.values()) if (run.el.contains(node)) { run.hold(); return; }
+    }
+    // The child of the thread an item's node sits in: itself, or its run.
+    function rowOf(node) {
+      const box = node.parentNode === list ? null : node.closest('.chat-run');
+      return box || node;
+    }
+    function layoutRuns(items, pending, waiting) {
+      const shown = items.filter((it) => it && nodes.has(it.key));
+      const groups = steps.groupRuns(shown, { turnOpen: !!state.turnOpen, pending });
+      const sig = groups.map((g) => `${g.key}:${g.items[0].key}:${g.items.length}`).join();
+      if (sig !== runSig) {
+        runSig = sig;
+        const inRun = new Map();
+        for (const g of groups) {
+          if (!runs.has(g.key)) runs.set(g.key, buildRun(g.key));
+          for (const it of g.items) inRun.set(it.key, runs.get(g.key));
+        }
+        // Walk the thread in order, moving only what is out of place.
+        let at = list.firstChild;
+        const place = (node) => { if (node === at) at = at.nextSibling; else list.insertBefore(node, at); };
+        let open = null;
+        let inner = null;
+        for (const it of shown) {
+          const node = nodes.get(it.key).el;
+          const run = inRun.get(it.key) || null;
+          if (!run) { node.classList.remove('is-earlier'); place(node); open = null; continue; }
+          if (run !== open) { place(run.el); open = run; inner = run.body.firstChild; }
+          if (node === at) at = at.nextSibling;
+          if (node === inner) inner = inner.nextSibling; else run.body.insertBefore(node, inner);
+        }
+        const kept = new Set(groups.map((g) => g.key));
+        for (const [key, run] of runs) if (!kept.has(key)) { run.el.remove(); runs.delete(key); }
+      }
+      for (const g of groups) runs.get(g.key).update(g, waiting);
+      const ticking = shown.some((it) => it.kind === 'tool' && it.status === 'running');
+      if (ticking && !stepTimer) stepTimer = setInterval(tickSteps, 1000);
+      else if (!ticking && stepTimer) { clearInterval(stepTimer); stepTimer = null; }
+    }
+    let stepTimer = null;
+    function tickSteps() {
+      for (const it of state.items || []) if (it && it.kind === 'tool' && it.status === 'running') nodes.get(it.key)?.tick?.();
+      for (const run of runs.values()) if (run.group.live) run.tick();
     }
 
     function decisionLabel(it) {
@@ -2236,12 +2383,17 @@
     jump.appendChild(jumpLabel);
     jump.addEventListener('click', () => { pinned = true; toBottom(); syncJump(); });
     // Someone who scrolls up is often looking for something said before.
-    const seek = el('button', 'chat-seek', 'Find');
+    // It sits in the corner the find bar opens in.
+    const seek = el('button', 'chat-seek');
     seek.type = 'button';
-    seek.appendChild(el('kbd', '', /mac/i.test(navigator.platform) ? '\u2318F' : 'Ctrl F'));
+    seek.hidden = true;
+    seek.title = `Find in this chat (${/mac/i.test(navigator.platform) ? '\u2318F' : 'Ctrl F'})`;
+    seek.setAttribute('aria-label', 'Find in this chat');
+    seek.appendChild(icon('find'));
     seek.addEventListener('click', () => find.open());
+    pane.appendChild(seek);
     const upThread = el('div', 'chat-up');
-    upThread.append(jump, seek);
+    upThread.append(jump);
     upThread.hidden = true;
     dock.appendChild(upThread);
     let seenItems = 0;
@@ -2249,7 +2401,7 @@
     function syncJump() {
       const n = Array.isArray(state.items) ? state.items.length : 0;
       if (pinned) seenItems = n;
-      jump.hidden = upThread.hidden = pinned || scroller.clientHeight <= 0;
+      jump.hidden = upThread.hidden = seek.hidden = pinned || scroller.clientHeight <= 0;
       const fresh = n - seenItems;
       jumpLabel.textContent = fresh > 0 ? `${fresh} new` : 'Latest';
     }
@@ -2311,13 +2463,14 @@
           nodes.set(it.key, n);
           // A line can go in ahead of text that is still being written.
           const after = items[i + 1] && nodes.get(items[i + 1].key);
-          if (after) list.insertBefore(n.el, after.el); else list.appendChild(n.el);
+          if (after) list.insertBefore(n.el, rowOf(after.el)); else list.appendChild(n.el);
         }
         if (n.sig !== sig) {
           n.sig = sig;
           try { n.update(it, pending, waiting); } catch (err) { n.el.textContent = str(it.text) || ''; }
         }
       }
+      layoutRuns(items, pending, waiting);
       empty.hidden = items.length > 0;
       paintMeta();
       jobs.update(state);
@@ -2376,6 +2529,7 @@
         foundKey = found[index];
         const n = nodes.get(foundKey);
         if (!n) return;
+        holdRun(n.el);
         if (n.reveal && !window.HuskFind.rangesIn(n.el, foundQuery).length) n.reveal(foundQuery);
         const first = markFound();
         const box = (first || n.el).getBoundingClientRect();
@@ -2458,7 +2612,9 @@
       const last = items.length ? items[items.length - 1] : null;
       const pendingPerm = Array.isArray(state.pending) && state.pending.length > 0;
       const streaming = !!(last && last.open && (last.kind === 'text' || last.kind === 'thought'));
-      const show = running && !exited && !pendingPerm && !streaming;
+      // A step going on in a run already says what is happening.
+      const inRun = [...runs.values()].some((r) => r.group.live && r.group.calls.some((c) => c.status === 'running'));
+      const show = running && !exited && !pendingPerm && !streaming && !inRun;
       typingLabel.textContent = ev && ev.threadActivity ? ev.threadActivity(state) : 'Thinking';
       if (queueBox.parentNode === list && list.lastElementChild !== queueBox && (!typing.parentNode || list.lastElementChild !== typing)) list.appendChild(queueBox);
       if (show) { if (typing.parentNode !== list || list.lastElementChild !== typing) list.appendChild(typing); }
@@ -2493,6 +2649,8 @@
       modelPrompt = false;
       state = emptyThread();
       nodes.clear();
+      runs.clear();
+      runSig = '';
       list.replaceChildren();
       exited = false;
       closeAc();
@@ -2638,6 +2796,8 @@
         queued = [];
         sendNowItem = null;
         nodes.clear();
+        runs.clear();
+        clearInterval(stepTimer);
         jobs.destroy();
         clearInterval(holdTimer);
         clearTimeout(findTimer);

@@ -53,13 +53,10 @@ test('status panel shows the active model', async () => {
     // Render the status panel from fresh stats.
     await refreshStats();
     refreshStatusline();
-    const sp = document.getElementById('sp-content');
-    const rows = Array.from(sp.querySelectorAll('.sp-row')).map((r) => r.textContent.replace(/\s+/g, ' ').trim());
-    const modelRow = rows.find((t) => t.startsWith('Model'));
-    return { statModel: s.usage && s.usage.session && s.usage.session.model, modelRow };
+    return { statModel: s.usage && s.usage.session && s.usage.session.model, shown: activeChatModelLabel(TABS.get(activeTabId)) };
   });
   expect(result.statModel).toBe('claude-opus-4-8');
-  expect(result.modelRow).toContain('Opus 4.8');
+  expect(result.shown).toContain('Opus 4.8');
   await app.close();
 });
 
@@ -122,7 +119,7 @@ test('status panel shows Copilot event-log usage', async () => {
   const result = await win.evaluate(async () => {
     await refreshStats();
     refreshStatusline();
-    const rows = Array.from(document.querySelectorAll('#sp-content .sp-row')).map((r) => r.textContent.replace(/\s+/g, ' ').trim());
+    const rows = Array.from(document.querySelectorAll('#sp-content .sp-row')).map((r) => [...r.children].map((c) => c.textContent).join(' ').trim());
     return { rows, session: lastStats.usage.session };
   });
   expect(result.session.currentTokens).toBe(17408);
