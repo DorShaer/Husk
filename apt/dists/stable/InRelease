@@ -1,0 +1,42 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Thu, 31 Dec 2026 02:29:09 +0000
+Label: Husk
+Origin: Husk
+Suite: stable
+MD5Sum:
+ e03ede3d2bce12fb7831550dc49b2711              132 Release
+ a2ff98342ec0fe076e9f69161a9b71bc            19427 main/binary-amd64/Packages
+ a96a14244287d5bcefd4806f4f22fc17             4201 main/binary-amd64/Packages.gz
+SHA1:
+ 9dfda2d2b78abb40d394add3b762aa0db1e7eb0a              132 Release
+ 2f08b19d2c39124ffa21f9350baa8816a70d4487            19427 main/binary-amd64/Packages
+ 21513a1d9596fb8ac0568c1b5b029a5b122abb25             4201 main/binary-amd64/Packages.gz
+SHA256:
+ 984f95c6ffdea7da09f6b4f388d1e8f2f9ec45ff5c7e4fa7c9a2dc47d35f1fff              132 Release
+ d3f9fb44a1a64f9fa6dd8d50d7cf7096a079876aa0367d57e4a91da970b62e8f            19427 main/binary-amd64/Packages
+ f64ae20304fa42eef00b6dc1bffc1c6b044f2ad391e2d2a27786c280a5086c52             4201 main/binary-amd64/Packages.gz
+SHA512:
+ 25bc8afed16a1025e6987a9b21ebf3b83ca689c35cead84c5b64ed3292fd16c07ae943025e8d06d6efd83cf800e07c8b33140bcf567c903eb0c7a3163f5d83e2              132 Release
+ 26181453cfd1bd59885dc51081e90692ca5b9fff26ef14e840a667a9376ffc0f8ea92543b9495d37924dc528b484dfaec5c5af43b1151103b147718ad6e33288            19427 main/binary-amd64/Packages
+ 47597a7d98f8e08ee6fea1a0d459645ffe9fd0bb7599f87ad66a1d80c8bc9150fb6229e487a63ef746bbd701bd656a197f91c20852f122e890703334b6d2bb6a             4201 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEScGCiSczwwN/OEzepPizccqg7jYFAms1vfUACgkQpPizccqg
+7jb/gQ//YdClzDP6x7UwdCjdnKdZQcJgGUe4wYbSC0qU1ZXWyxBu9pWFMndFQc7F
+XbtUt7vUkAZMbbvMyEYHZZJilBuiJIs2sw3vZ//MrUHp3fvwlEpHbquo4Nh12AJK
+y6uIyOMiE5PF9QHYP3Ds6T0hiXVmWZtyvjH6xGQ9aaYWrfUsbeRWcrZrRdSCLz66
+rKyF0LaJdjIUku60InomJqe87crS5zMeNrB//H+wpVADxJeO1aOt0bmT+vazAULx
+mKl4XsgHzQM+rc9yi+o1DFjmjFs7LWftC5Vs0s4Nw+210X3YidR07SDFNYQ0miIP
++uttdiBVxAXEcB82HtAMLVHElAHZPleM9kJaC61G7IMU3zCPAUfo0+5JFU5dDz04
+CzNe0nzqU5OLTj44++kUAPvAlVO/tBdCYZkjDHjnqwVHPel6tj82NXOrk2GC5hNm
+YeQARnwvSKKuu93TXkd368haUulMZG13pgYEc7t4dk3aXxMIRifT2GprlIMPxJcI
+TJsVK8djpRTuF+MyXUspD2+Q/sVjBOiFqpTLJmGn4m/sbzCrAwjHEMcj8ToOapjB
+11tcQLC17rOBy8I+RC/uQ5EocGUAVkz1YlFfHPCm4mOSlHa7ZxQWc2IJrrSGmDGJ
+ScMyM2xiAog958SNPY3NrexfpyCHTJQlTz5/pKr/1wgZBqWp1Wc=
+=qq97
+-----END PGP SIGNATURE-----
