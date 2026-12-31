@@ -323,14 +323,13 @@ for (const name of ['frame', 'object']) test(`what is typed inside a page's own 
     expect((await a.use('open', { url: `http://${name}.example/` })).error).toBe(false);
     await expect.poll(colour).toBe(OTHER);
     const plain = await win.evaluate(() => window.husk.preview.survey(activeTabId)).then((map) => map.elements.find((e) => e.name === 'Plain').box);
-    await win.evaluate(({ x, y }) => {
-      const send = (event) => window.husk.preview.input(activeTabId, event);
-      const press = (px, py) => { for (const kind of ['down', 'up']) send({ kind, x: px, y: py, button: 0, count: 1 }); };
-      press(60, 60);
-      send({ kind: 'text', text: '4242' });
-      press(x, y);
-      send({ kind: 'text', text: 'x' });
-    }, { x: plain.x + 20, y: plain.y + 10 });
+    // The keyboard moves between the page and what is inside it a moment after the click,
+    // so each is typed in the way a person does: click, then type.
+    for (const [x, y, text] of [[60, 60, '4242'], [plain.x + 20, plain.y + 10, 'x']]) {
+      await win.evaluate(([px, py]) => { for (const kind of ['down', 'up']) window.husk.preview.input(activeTabId, { kind, x: px, y: py, button: 0, count: 1 }); }, [x, y]);
+      await win.waitForTimeout(400);
+      await win.evaluate((said) => window.husk.preview.input(activeTabId, { kind: 'text', text: said }), text);
+    }
     await say('go on');
     await win.waitForTimeout(500);
     expect((await a.use('look', {})).error).toBe(true);
