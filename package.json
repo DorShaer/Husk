@@ -1,6 +1,6 @@
 {
   "name": "husk",
-  "version": "2.16.1",
+  "version": "2.17.0",
   "description": "A desktop home for your CLI agents. Adds chat and session history for Claude Code, Copilot CLI, Codex, Gemini CLI and Kiro, with a real terminal for Aider and other CLIs.",
   "main": "src/main.js",
   "license": "Elastic-2.0",
