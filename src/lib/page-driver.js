@@ -10,7 +10,7 @@ const { seen } = require('./page-marks');
 // resolves to false when it was not made and has to be prepared again.
 
 const KEYS = ['Enter', 'Tab', 'Escape', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
-// Shapes of keys and tokens, which have no business on a web page.
+// Shapes of keys and tokens.
 const SECRET = /\b(?:sk-[\w-]{20,}|gh[pousr]_\w{30,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[abprs]-[\w-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[\w-]{30,}|e2b_[0-9a-f]{20,}|npm_\w{30,}|eyJ[\w-]{15,}\.eyJ[\w-]{15,}\.[\w-]+)|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 // Buttons whose click is hard to take back. One whose words are in another language,
 // or too long to show, counts as such, since what it does cannot be told.
@@ -54,10 +54,10 @@ function report(p, { errors = [], failed = [], local = true } = {}, mark = crypt
 }
 
 // tell(text) says what is happening; confirm({ label, action }) asks a person.
-function createDriver(page, { tell = () => {}, confirm = async () => true, local = true, color = () => '' } = {}) {
+function createDriver(page, { tell = () => {}, confirm = async () => true, local = true, color = () => '', name = () => '' } = {}) {
   // The cursor stays a moment after the agent's last move.
   let fading = null;
-  const cursor = (at, label, press) => page.run(scripts.pointer({ x: at.x, y: at.y, label, press: !!press, color: color() }));
+  const cursor = (at, label, press) => page.run(scripts.pointer({ x: at.x, y: at.y, width: at.width, height: at.height, label: name() || label, press: !!press, color: color() }));
   const fade = () => { clearTimeout(fading); fading = setTimeout(() => { page.run(scripts.pointer(null)).catch(() => {}); }, LINGER_MS); if (fading.unref) fading.unref(); };
 
   // What is seen comes from one page: when it moves on meanwhile, it is seen anew.
@@ -102,8 +102,11 @@ function createDriver(page, { tell = () => {}, confirm = async () => true, local
     throw new Error('The page is too busy to click on. Look again.');
   }
 
-  // careful: a person signed in or typed here, so lasting clicks are theirs to allow.
-  async function act({ action, target, text, key, by } = {}, { careful = false } = {}) {
+  // free: the user agreed to this site, so nothing on it is asked about. Elsewhere a
+  // password, a key and, once careful (a person typed here), a lasting click are theirs
+  // to allow. Nothing is refused without a question.
+  async function act({ action, target, text, key, by } = {}, { careful: typed = false, free = false } = {}) {
+    const careful = typed && !free;
     if (action === 'click' || action === 'type') {
       const at = await spot(target);
       const name = `“${line(at.label, 40)}”`;
@@ -125,8 +128,7 @@ function createDriver(page, { tell = () => {}, confirm = async () => true, local
       }
       if (action === 'type') {
         if (!at.field) throw new Error('That element does not take text. Look again and pick a field.');
-        if (!local && at.secret) throw new Error('Passwords and codes are for the user to type. Ask them to do it on the page.');
-        if (!local && holdsSecret(text)) throw new Error('That text looks like a key or token, so it was not typed on a web page.');
+        if (!local && !free && (at.secret || holdsSecret(text)) && !await confirm({ label: line(at.label, 80), action, secret: at.secret ? 'password' : 'key' })) throw new Error('The user said no to typing that. Ask them how to go on.');
       } else if (careful && lasting(at) && !await confirm({ label: line(at.label, 80), action })) {
         throw new Error('The user said no to that click. Ask them how to go on.');
       }

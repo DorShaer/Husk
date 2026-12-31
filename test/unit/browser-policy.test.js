@@ -58,11 +58,16 @@ test('what opens by itself, what asks and what is refused', () => {
   assert.equal(p.open('a', `https://www.google.com/search?q=${'x'.repeat(400)}`), 'ask');
   for (const q of ['!ducky x', 'x !g', '\\x']) assert.equal(p.open('a', `https://duckduckgo.com/?q=${encodeURIComponent(q)}`), 'ask', q);
   assert.equal(p.open('a', 'https://www.google.com/search?q=x&btnI=1'), 'ask');
-  // Naming a site is no yes to a long address there, unless it is the one named.
+  // On a site the user named an agent is free, also with a long address. One who wants
+  // to be asked still is, unless it is the very one named.
   const long = `https://example.com/${'x'.repeat(400)}`;
-  assert.equal(p.open('a', long), 'ask');
+  assert.deepEqual([p.free('a', long), p.open('a', long)], [true, 'yes']);
+  for (const url of ['https://other.org/', 'https://www.google.com/search?q=x', 'http://localhost:3000/', 'https://example.com.evil.org/', 'about:blank']) assert.equal(p.free('a', url), false, url);
+  mode = 'ask';
+  assert.deepEqual([p.free('a', long), p.open('a', long)], [false, 'ask']);
   p.said('c', `open ${long}`);
   assert.equal(p.open('c', long), 'yes');
+  mode = 'auto';
   // An answer covers that site in that chat only.
   p.allow('a', 'https://www.other.org/');
   assert.equal(p.open('a', 'https://other.org/z'), 'yes');

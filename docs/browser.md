@@ -2,7 +2,7 @@
 
 The Browser panel shows a page next to the conversation. You and the agent look at the same page, and you see everything the agent does on it.
 
-![A chat beside the browser panel showing the page the agent built](images/husk-browser.png)
+![The agent using a page in the browser panel, with its named cursor and a bar that says what it does](images/husk-browser.png)
 
 ## Open a page
 
@@ -10,7 +10,7 @@ The Browser panel shows a page next to the conversation. You and the agent look 
 - Ask the agent to open a site, a page or the app it is building.
 - When a chat writes a web page or starts a local server, Husk offers it in the panel.
 
-The agent can look at the page, click, type, scroll and reload. It stops as soon as you type on the page. **Resume** hands the page back to it, and so does your next message, unless you typed something private.
+The agent can look at the page, click, type, scroll and reload. While it does, a light runs around the page and the bar below says what it is doing. It stops as soon as you click or type on the page while it works. **Give it back** hands the page back to it, and so does your next message, unless you typed something private.
 
 ## Apps on this computer
 
@@ -40,11 +40,11 @@ Write what should change and send it, or add it to the message you are writing. 
 
 | Choice | What happens |
 |--------|--------------|
-| Open it | Local apps and sites you named open at once. Any other site asks first. |
-| Ask me first | Every page you did not name asks first. |
+| Open it | Local apps and sites you named open at once. Any other site asks first. On a site you named or allowed, the agent does what your task needs without asking again. |
+| Ask me first | Every page you did not name asks first. So do typing a password or a key, and a click that is hard to take back once you have typed on that site. |
 | Never | Agents are left without the browser. You can still open pages yourself. |
 
-A click that is hard to take back, such as a payment or a deletion, asks you first once you have typed on that site. Passwords and codes are always yours to type.
+This includes signing in with details you gave it, typing keys and tokens, and submitting forms, so name only sites you want it to use that way. For testing across many sites, answer **Allow every site in this chat** when it asks.
 
 ## When something does not work
 

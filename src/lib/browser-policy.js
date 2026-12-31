@@ -135,6 +135,9 @@ function createBrowserPolicy({ mode = () => 'auto' } = {}) {
     printed(key, text, command = '') { const c = chat(key); if (!c.read && startsServer(command)) for (const url of findLocalUrls(text)) c.own.add(place(url)); },
     // An address of this chat's own making: a page it wrote or a server started for it.
     own(key, url) { chat(key).own.add(place(url)); },
+    // Whether the agent may do anything on this website unasked: the user named it, or
+    // said yes to it or to every site. Someone who wants to be asked still is.
+    free(key, url) { const c = chat(key); const host = pageHost(url); return current() === 'auto' && !!host && (c.any || c.yes.has(bare(host)) || names(c.said, `https://${host}/`)); },
     // name is the file's, for a page that is one.
     open(key, url, name = '') {
       const c = chat(key);
@@ -142,7 +145,7 @@ function createBrowserPolicy({ mode = () => 'auto' } = {}) {
       if (!url) return 'yes';
       const here = !!localUrl(url);
       // A long address can carry more than a place, so a person sees it first.
-      if (!here && url.length > PLAIN_MAX && !c.said.includes(url.toLowerCase())) return 'ask';
+      if (!here && !this.free(key, url) && url.length > PLAIN_MAX && !c.said.includes(url.toLowerCase())) return 'ask';
       if (this.named(key, url, name) || c.yes.has(place(url)) || (!here && c.any)) return 'yes';
       if (current() === 'ask') return 'ask';
       // Once a chat has read a website, addresses here that are not its own ask as well.

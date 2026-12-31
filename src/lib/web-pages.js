@@ -24,7 +24,7 @@ const WHY = {
   off: 'The isolated browser was removed, so it was closed.',
 };
 
-const HELD = 'The user is typing on this page and has not handed it back. Wait, or ask them to press Resume above the page.';
+const HELD = 'The user is clicking or typing on this page and has not handed it back. Wait, or ask them to press “Give it back” under the page.';
 const ASKED = 'The page is asking the user something. Wait for their answer, then look again.';
 
 // The page's process gets no part of Husk's environment; docker's own part goes with the command it runs.
@@ -34,8 +34,9 @@ function forkPage() {
   return fork(path.join(__dirname, 'web-page.js'), [], { env, execArgv: ['--max-old-space-size=300'], serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
 }
 
-// emit(key, event) reaches the panel; confirm(key, { label, action, url }) asks a person.
-function createWebPages({ box, emit, confirm = async () => false, color, stub = 0, start = forkPage, idleMs = IDLE_MS, beatMs = BEAT_MS, lateMs = 30000, now = Date.now }) {
+// emit(key, event) reaches the panel; confirm(key, { label, action, url }) asks a person;
+// free(key, url) says whether they already agreed to everything on that site.
+function createWebPages({ box, emit, confirm = async () => false, free = () => false, color, name = () => '', stub = 0, start = forkPage, idleMs = IDLE_MS, beatMs = BEAT_MS, lateMs = 30000, now = Date.now }) {
   const pages = new Map(); // key -> page
 
   function failure(code, message) { return Object.assign(new Error(message || WHY[code] || 'The isolated browser is not open.'), { code }); }
@@ -138,7 +139,7 @@ function createWebPages({ box, emit, confirm = async () => false, color, stub = 
     p.run = box.make(CHROME_ARGS);
     p.live = new Promise((resolve, reject) => { p.up = () => { p.phase = 'live'; clearTimeout(p.limit); resolve(); }; p.down = reject; });
     p.live.catch(() => {});
-    p.driver = createDriver(hands(p), { local: false, color, tell: (text) => emit(key, { type: 'agent', text }), confirm: (what) => confirm(key, { ...what, url: p.at }) });
+    p.driver = createDriver(hands(p), { local: false, color, name: () => name(key), tell: (text) => emit(key, { type: 'agent', text }), confirm: (what) => confirm(key, { ...what, url: p.at }) });
     pages.set(key, p);
     for (const old of [...pages.values()].sort((a, b) => a.usedAt - b.usedAt)) { if (pages.size <= KEEP) break; if (old !== p) finish(old, 'room'); }
     p.limit = setTimeout(() => finish(p, 'start'), START_MS);
@@ -186,7 +187,13 @@ function createWebPages({ box, emit, confirm = async () => false, color, stub = 
       if (p.held) throw failure('held', HELD);
       return seen;
     },
-    async act(key, args) { const p = use(key); if (p.asked) throw failure('asked', ASKED); await p.driver.act(args, { careful: p.careful }); },
+    async act(key, args) {
+      const p = use(key);
+      if (p.asked) throw failure('asked', ASKED);
+      await p.driver.act(args, { careful: p.careful, free: free(key, p.at) });
+      // What the agent typed is not the user's secret, so it never keeps the page with them.
+      if (args.action === 'type' && !p.held) await call(p, 'secret').catch(() => {});
+    },
     survey: (key) => use(key).driver.survey(),
     // The person's answer to a question of the page's own.
     reply(key, { yes, text } = {}) { const p = pages.get(key); if (p) { p.usedAt = now(); tellChild(p, { op: 'reply', yes: !!yes, text }); } },
@@ -224,17 +231,19 @@ function createWebPages({ box, emit, confirm = async () => false, color, stub = 
       p.backAt = 0;
       if (backAt) this.handBack(p.key, backAt);
     },
-    hold(key, on) {
+    // touched: by a click on the page, which the next message undoes like typing.
+    hold(key, on, touched) {
       const p = pages.get(key);
       if (!p) return;
-      p.held = on ? 'user' : '';
+      if (on && touched) p.typedAt = now();
+      p.held = on ? (touched ? 'typing' : 'user') : '';
       if (!on && p.secret) {
         p.secret = false;
         // Clears what the page noted so far. Typing that came meanwhile may be in it.
         const seen = p.typed;
         call(p, 'secret').catch(() => true).then((yes) => { if (yes && p.typed !== seen) p.secret = true; });
       }
-      emit(key, { type: 'held', on: !!on });
+      emit(key, { type: 'held', on: !!on, typing: !!(on && touched) });
     },
     // A message to the agent hands back a page that was only typed on, never one
     // the user paused or typed something private on. at is when it was written:

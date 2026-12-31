@@ -26,24 +26,21 @@ function pace(kind, { pct, resetAt } = {}, now) {
   return { pct: used, passed: gone / SPAN[kind] * 100, left, out: out !== null && out < left ? out : null };
 }
 
-// One sentence about both limits, the more urgent one first. clock turns an instant
-// into words ("at 22:59").
-function verdict(h5, week, now, clock) {
+// Both limits in a title and one line: the higher of the two, and what is coming.
+function summary(h5, week) {
   const both = [['5-hour', h5], ['weekly', week]];
-  for (const [name, l] of both) {
-    if (l.pct >= 100) return { hot: true, text: `The ${name} limit is used up.${l.left ? ` It resets in ${span(l.left)}.` : ''}` };
-  }
-  const running = both.filter(([, l]) => l.out !== null).sort((a, b) => a[1].out - b[1].out);
-  if (running.length) {
-    const [name, l] = running[0];
-    return { hot: true, text: `At this rate the ${name} limit runs out in ${span(l.out)}, ${span(l.left - l.out)} before it resets.` };
-  }
-  if (week.passed === null) return null;
-  return { hot: false, text: `At this rate neither limit runs out. The week resets ${clock(now + week.left)} with ${100 - Math.round(week.pct)}% unused so far.` };
+  const [name, top] = week.pct > h5.pct ? both[1] : both[0];
+  const title = top.pct ? `You have used ${Math.round(top.pct)}%` : 'Nothing used yet';
+  const spent = both.find(([, l]) => l.pct >= 100);
+  if (spent) return { hot: true, title, text: `The ${spent[0]} limit is used up.${spent[1].left ? ` It resets in ${span(spent[1].left)}` : ''}` };
+  const soon = both.filter(([, l]) => l.out !== null).sort((a, b) => a[1].out - b[1].out)[0];
+  if (soon) return { hot: true, title, text: `At this pace the ${soon[0]} limit runs out in ${span(soon[1].out)}` };
+  if (!top.pct) return { hot: false, title, text: h5.left ? 'You have the full allowance' : 'The 5-hour window starts with your next message' };
+  return { hot: false, title, text: `of your ${name} limit${h5.left || week.left ? '. Both last until they reset' : ''}` };
 }
 
 (function publish(exports) {
   if (typeof module !== 'undefined' && module.exports) module.exports = exports;
   if (typeof window !== 'undefined') window.HuskUsagePace = exports;
-})({ pace, verdict, span });
+})({ pace, summary, span });
 })();

@@ -416,6 +416,30 @@ test('endings answered together close one turn', () => {
   assert.deepEqual(result({ num_turns: 0 }), ['turn_end']);
 });
 
+test('each kind of call has its own word and mark, and a command that only searches is a search', () => {
+  const of = (title, toolKind, input) => { const { word, mark } = Events.callDoing({ kind: 'tool', title, toolKind, input }); return `${word} ${mark}`; };
+  const run = (command) => Events.callDoing({ title: 'Bash', toolKind: 'execute', input: { command } }).word;
+  assert.deepEqual([of('Read', 'read'), of('Grep', 'read'), of('Edit', 'edit'), of('Task', 'think'), of('mcp__drive__find', 'other'), of('x', 'constructor')],
+    ['Reading read', 'Searching search', 'Editing edit', 'Delegating agent', 'Using tools tool', 'Using tools tool']);
+  const named = ['Bash execute', 'Write edit', 'WebFetch fetch', 'WebSearch fetch', 'Skill other', 'TodoWrite other'].map((x) => Events.callDoing({ title: x.split(' ')[0], toolKind: x.split(' ')[1] }).mark);
+  assert.deepEqual(named, ['run', 'save', 'web', 'websearch', 'skill', 'plan']);
+  assert.deepEqual([['agent', 'agent'], ['agent', 'command'], ['command']].map((kinds) => Events.jobsMark(kinds.map((kind) => ({ kind })))), ['agent', 'run', 'run']);
+  for (const c of ['grep -rn "a b" src', 'cd /tmp && rg foo | head -5', 'git grep x 2>/dev/null', 'find . -name "*.js"']) assert.equal(run(c), 'Searching', c);
+  for (const c of ['npm start', 'find . -name a -delete', 'find . -exec rm {} +', 'grep a f; rm b', 'grep a f && rm b', 'grep -l a | xargs rm', 'grep a f > b', 'rg $(rm b)', 'fd a -x rm', 'grep a\nrm b']) assert.equal(run(c), 'Running', c);
+});
+
+test('a chat that makes room says so until it is done, or its reply ends', () => {
+  const word = (s) => Events.doing(s).word;
+  const status = (value) => normalizeClaudeEvent({ type: 'system', subtype: 'status', status: value });
+  let s = fold([{ type: 'turn_start' }, ...status('compacting')]);
+  assert.equal(word(s), 'Compacting');
+  assert.equal(word(fold(status(null), s)), 'Thinking');
+  assert.equal(word(fold([{ type: 'turn_end' }, { type: 'turn_start' }], s)), 'Thinking');
+  s = fold([{ type: 'turn_start' }, { type: 'compaction', phase: 'started' }]);
+  assert.equal(word(s), 'Compacting');
+  assert.equal(word(fold([{ type: 'compaction', phase: 'completed' }], s)), 'Thinking');
+});
+
 test('a long list of ended jobs never pushes out one that runs', () => {
   const s = play([[0, started('first')], ...Array.from({ length: 90 }, (_, i) => [[i, started('n' + i)], [i, task('task_notification', 'n' + i, { status: 'completed', output_file: '', summary: '' })]]).flat()]);
   assert.equal(s.jobs.length, 60);

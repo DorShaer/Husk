@@ -309,6 +309,9 @@ contextBridge.exposeInMainWorld('husk', {
   // renderer and main share the same parser.
   git: {
     repo: (root) => ipcRenderer.invoke('git:repo', { root }),
+    // What the side panel tells of a branch, see src/lib/branch-story.js.
+    story: (root) => ipcRenderer.invoke('git:story', { root }),
+    push: (root, opts) => ipcRenderer.invoke('git:push', Object.assign({ root }, opts || {})),
     status: (root) => ipcRenderer.invoke('git:status', { root }),
     diff: (root, opts) => ipcRenderer.invoke('git:diff', Object.assign({ root }, opts || {})),
     image: (root, rel) => ipcRenderer.invoke('git:image', { root, rel }),
@@ -349,7 +352,7 @@ contextBridge.exposeInMainWorld('husk', {
     place: (opts) => ipcRenderer.send('preview:place', opts || {}),
     hide: () => ipcRenderer.send('preview:hide'),
     drop: (key) => ipcRenderer.send('preview:drop', key),
-    hold: (key, on) => ipcRenderer.send('preview:hold', { key, on }),
+    hold: (key, on, touched) => ipcRenderer.send('preview:hold', { key, on, touched }),
     go: (key, action) => ipcRenderer.send('preview:go', { key, action }),
     input: (key, event) => ipcRenderer.send('preview:input', { key, event }),
     size: (key, size) => ipcRenderer.send('preview:size', { ...size, key }),

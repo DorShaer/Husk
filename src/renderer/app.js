@@ -848,6 +848,37 @@ const MANUAL_UPDATE_CMD = {
 // update, and at the end of the first-run flow). Bullets are trusted static
 // strings; the <strong> lead-ins are intentional markup.
 const WHATS_NEW = {
+  '2.17.0': {
+    after: '2.16.0',
+    items: [
+      {
+        title: 'A side panel that earns its place',
+        body: 'See what you have used of your limits and when they reset, your branch commit by commit, what needs you, and the agents and tools this chat can use. Click a commit to copy its SHA, open the Toolkit to see every skill, server and hook, or push a branch that has waited too long.',
+        media: 'assets/wn-2170-panel.webp',
+        mediaAlt: 'The side panel with usage limits, a branch and its commits, one thing that needs attention, the toolkit and the activity of the chat',
+      },
+      {
+        title: 'Know when the agent has the page',
+        body: 'A light runs around the page while the agent uses it, its cursor carries its name, and the bar below says what it is doing. Click the page or press <strong>Take over</strong> and it stops at once. <strong>Give it back</strong> lets it go on.',
+        media: 'assets/wn-2170-browser.webp',
+        mediaAlt: 'A page framed by a light, with the cursor of the agent on a button and a bar below that says what it is clicking',
+      },
+      {
+        title: 'Every step shows what it is',
+        body: 'Thinking, searching, editing, running tests, using git and more each have a moving icon of their own: in the chat, the top bar and the Sessions list. Steps in a row read as named steps with their times, and fold away once the reply moves on.',
+        media: 'assets/wn-2170-steps.webp',
+        mediaAlt: 'Four named steps of an agent with their times, the last one running the tests',
+      },
+      {
+        title: 'Let the agent finish the job on a website',
+        body: 'On a website you name or allow, the agent now does all your task needs, which includes signing in with details you gave it and submitting forms. Prefer to be asked? Choose <strong>Ask me first</strong> in Preferences, under Browser.',
+      },
+      {
+        title: 'A calmer chat',
+        body: 'Sessions carry a tag for their project and fit more on screen. Long messages fold behind <strong>Show more</strong>, pictures you sent are still there after a reload, and buttons that did the same thing are gone.',
+      },
+    ],
+  },
   '2.16.0': {
     items: [
       {
@@ -1277,9 +1308,10 @@ function mountEmptyKernel(slot) {
   return null;
 }
 // Older entries are a flat list of strings with a bold lead-in. Both shapes
-// render as slides, so replaying an old version still works.
+// render as slides, so replaying an old version still works. An entry that comes
+// soon after another shows that one's slides behind its own.
 function wnSlides(entry) {
-  return (entry.items || []).map((item) => {
+  return [...(entry.items || []), ...((entry.after && WHATS_NEW[entry.after]?.items) || [])].map((item) => {
     if (typeof item !== 'string') return item;
     const m = /^<strong>(.*?)<\/strong>\s*(.*)$/s.exec(item);
     return m ? { title: m[1].replace(/\.$/, ''), body: m[2] } : { title: '', body: item };
@@ -2543,7 +2575,7 @@ function sessionTitleUsable(title) {
 function showNameComing(el) {
   if (!el) return;
   if (el._twTimer) { clearInterval(el._twTimer); el._twTimer = null; }
-  el.replaceChildren(window.HuskWorkingBars('title-thinking'));
+  el.replaceChildren(window.HuskMarks.make('write', 'title-thinking'));
 }
 
 // Type `full` into `el` character by character. A repaint during the
@@ -3337,6 +3369,8 @@ function makeRoomForAnswer(tab) {
       toast('The agent has stopped, so your note waits in the message box. Restart the chat to send it.', 'info');
     },
     working: (id) => !!TABS.get(id)?.chatRunning,
+    agent: (id) => { const tab = TABS.get(id); return !tab || tab.connection === 'endpoint' ? 'The agent' : window.husk.sessionView.agentLabel(tabAgentCommand(tab).split(/\s+/)[0]); },
+    doing: (id) => { const s = TABS.get(id)?.chatState; return { ...window.HuskChatEvents.doing(s), asks: !!s?.pending?.length }; },
     menu: contextMenu,
     settings: () => openPrefs('browser'),
     close: () => window.ChatCanvas.shut(),
@@ -4045,9 +4079,9 @@ function csLiveState(t) {
   if (t.mode !== 'chat') return { kind: 'terminal', text: 'In the terminal' };
   const s = t.chatState || {};
   if (Array.isArray(s.pending) && s.pending.length) return { kind: 'needs', text: 'Needs approval' };
-  if (s.turnOpen || t.chatRunning) return { kind: 'running', text: `${window.HuskChatEvents.threadActivity(s)}...` };
+  if (s.turnOpen || t.chatRunning) { const now = window.HuskChatEvents.doing(s); return { kind: 'running', text: `${now.word}...`, mark: now.mark }; }
   const jobs = chatJobsRunning(t, true);
-  if (jobs) return { kind: 'running', text: `${jobs} running` };
+  if (jobs) return { kind: 'running', text: `${jobs} running`, mark: window.HuskChatEvents.jobsMark(window.HuskChatEvents.runningJobs(s)) };
   if (t.chatAlive === false) return { kind: 'idle', text: 'Starting...' };
   const items = Array.isArray(s.items) ? s.items : [];
   return items.some((it) => it && it.kind === 'user') ? { kind: 'done', text: 'Done' } : { kind: 'idle', text: 'Ready' };
@@ -4068,7 +4102,7 @@ function csLiveCard(t) {
     agent: csBase(tabAgentCommand(t).split(/\s+/)[0]) || 'agent',
     mtime: t.csAt,
     title: displayTitle(t),
-    state: st.kind, last: st.text, excerpt: csClip(excerpt, 120),
+    state: st.kind, last: st.text, mark: st.mark, excerpt: csClip(excerpt, 120),
     dir: csBase(chatWorkDir(t)), model: s.model ? window.HuskModels.label(s.model, s.models && s.models.available) : '', active: t.id === activeTabId,
     s: { id: t.agentId || '', mtime: t.csAt, originalCwd: chatWorkDir(t) },
   };
@@ -4205,8 +4239,9 @@ function csCardEl(c) {
   if (c.state === 'needs' || c.state === 'blocked') end = csEl('span', 'cs-card-state', 'Needs you');
   else if (c.state === 'exited' || c.state === 'failed') end = csEl('span', 'cs-card-state', c.state === 'exited' ? 'Exited' : 'Failed');
   else if (c.state === 'running') {
-    end = window.HuskWorkingBars('cs-card-state cs-card-bars');
+    end = csEl('span', 'cs-card-state cs-card-bars');
     end.title = c.last || 'Working';
+    window.HuskMarks.put(end, c.mark || 'run');
   }
   meta.appendChild(end);
   b.append(csEl('span', 'cs-card-title', title), meta);
@@ -4536,11 +4571,6 @@ function tcsAgo(ms) {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-// Keep activity categorical so commands and file paths cannot squeeze the header.
-function tcsActivity(t, s) {
-  return window.HuskChatEvents.threadActivity(s);
-}
-
 // One reading of the active chat: who it is, where, and what it is doing.
 function chatStatusOf(t) {
   const cmd = tabAgentCommand(t);
@@ -4554,18 +4584,19 @@ function chatStatusOf(t) {
   let st;
   if (t.exited && t.authNeeded) st = { key: 'action', text: 'Signed out', act: 'Sign in', why: `${cli} needs you to sign in before it can start` };
   else if (t.exited) st = { key: 'stopped', text: 'Stopped', act: 'Restart', why: `The ${cli} process for this chat has ended. Restart opens a new session in the same folder` };
-  else if (!t.chatAlive) st = { key: 'starting', text: 'Starting', why: `Waiting for ${cli} to start` };
+  else if (!t.chatAlive) st = { key: 'starting', mark: 'start', text: 'Starting', why: `Waiting for ${cli} to start` };
   else if (pending.length) {
     const perm = [...items].reverse().find((it) => it && it.kind === 'permission' && pending.includes(it.requestId));
-    st = { key: 'action', text: 'Waiting for you', act: 'Respond', why: perm && perm.title ? `${cli} is asking to: ${perm.title}` : `${cli} is asking for your approval` };
+    st = { key: 'action', mark: 'approve', text: 'Waiting for you', act: 'Respond', why: perm && perm.title ? `${cli} is asking to: ${perm.title}` : `${cli} is asking for your approval` };
   } else if (s.turnOpen || t.chatRunning) {
     const quiet = now - (t.chatEventAt || t.turnAt || now);
     const since = now - (t.turnAt || now);
     if (quiet >= window.husk.agents.activeMs) st = { key: 'quiet', text: `No output for ${tcsAgo(quiet)}`, why: `${cli} has a reply open but has written nothing for ${tcsAgo(quiet)}. Stop it from the composer if it is stuck` };
-    else st = { key: 'working', text: `Working: ${tcsActivity(t, s)}`, time: tcsAgo(since), why: `${cli} is writing output right now, ${tcsAgo(since)} into this reply` };
+    // One word for it, so commands and file paths cannot squeeze the header.
+    else st = { key: 'working', mark: window.HuskChatEvents.doing(s).mark, text: `Working: ${window.HuskChatEvents.threadActivity(s)}`, time: tcsAgo(since), why: `${cli} is writing output right now, ${tcsAgo(since)} into this reply` };
   } else if (chatJobsRunning(t)) {
     const jobs = window.HuskChatEvents.runningJobs(s);
-    st = { key: 'working', text: `${chatJobsRunning(t)} running`, time: tcsAgo(now - Math.min(...jobs.map((j) => j.startedAt))), why: `${cli} has answered, and what it started is still running: ${jobs.map((j) => j.title).join(', ')}` };
+    st = { key: 'working', mark: window.HuskChatEvents.jobsMark(jobs), text: `${chatJobsRunning(t)} running`, time: tcsAgo(now - Math.min(...jobs.map((j) => j.startedAt))), why: `${cli} has answered, and what it started is still running: ${jobs.map((j) => j.title).join(', ')}` };
   } else if (!items.some((it) => it && it.kind === 'user')) st = { key: 'ready', text: 'Ready', why: `${cli} is running and waiting for your first message` };
   else st = { key: 'idle', text: 'Idle', time: t.chatEventAt && now - t.chatEventAt >= 60000 ? tcsAgo(now - t.chatEventAt) : '', why: `${cli} finished and is waiting for your next message` };
   const detail = [
@@ -4598,6 +4629,7 @@ function refreshTopbarChatStat() {
   set('tcs-time', v.st.time || '');
   set('tcs-act', v.st.act || '');
   box.dataset.state = v.st.key;
+  window.HuskMarks.put(document.getElementById('tcs-mark'), v.st.mark || '');
   const main = document.getElementById('tcs-main');
   if (main) main.title = v.detail;
   const act = document.getElementById('tcs-act');
@@ -5330,138 +5362,6 @@ function refreshShellStatusBar() {
   cwdEl.title = dir;
 }
 
-// The clock a limit's reset is told by: "at 22:59", with the day once it is not today.
-function clockPhrase(at) {
-  const d = new Date(at);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return d.toDateString() === new Date().toDateString() ? `at ${time}` : `on ${d.toLocaleDateString([], { weekday: 'short' })} at ${time}`;
-}
-
-const spCount = (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`;
-// One labelled value. With go it is a button, and go names what pressing it does.
-function spRow(label, value, { go = '', act = '', title = '', html = '' } = {}) {
-  const body = `<span class="sp-label">${escapeHtml(label)}</span><span class="sp-value">${html || escapeHtml(value)}</span>`;
-  const hint = title ? ` title="${escapeAttr(title)}"` : '';
-  return go
-    ? `<button type="button" class="sp-row" data-act="${escapeAttr(act)}"${hint}>${body}<span class="sp-go">${escapeHtml(go)}</span></button>`
-    : `<div class="sp-row"${hint}>${body}</div>`;
-}
-// Resets read as time left until a dial is pressed, then as clock time.
-let spResetAsClock = false;
-function spDial(kind, name, limit, resetAt) {
-  const level = limit.pct >= 90 ? 'high' : limit.pct >= 75 ? 'close' : 'ok';
-  const reset = !limit.left ? '' : spResetAsClock ? `Resets ${clockPhrase(resetAt)}` : `Resets in ${window.HuskUsagePace.span(limit.left)}`;
-  const passed = limit.passed === null ? '' : `<circle class="sp-dial-passed" cx="62" cy="62" r="59.5" pathLength="100" style="stroke-dasharray:${limit.passed.toFixed(1)} 100"/>`;
-  return `<button type="button" class="sp-dial" data-act="dial-${kind}" data-level="${level}" title="Switch between time left and clock time">
-    <span class="sp-dial-face"><svg viewBox="0 0 124 124" aria-hidden="true"><circle class="sp-dial-bed" cx="62" cy="62" r="50"/><circle class="sp-dial-used" cx="62" cy="62" r="50" pathLength="100" style="stroke-dasharray:${limit.pct} 100"/>${passed}</svg>
-    <span class="sp-dial-mid"><b>${fmtPct(limit.pct)}</b><span>used</span></span></span>
-    <strong>${name}</strong><small>${escapeHtml(reset)}</small></button>`;
-}
-function spLimits(u, claudeTab, isCopilotAgent) {
-  const note = (text) => `<p class="sp-note">${escapeHtml(text)}</p>`;
-  if (!claudeTab) {
-    if (u.agentSession) return `<div class="sp-rows">${spRow(u.agentSession.label, fmtThousands(u.agentSession.value))}</div>`;
-    return note(isCopilotAgent ? 'Copilot does not report plan limits. Its session usage is below.' : 'Plan limits appear here when your CLI reports them.');
-  }
-  if (!u.cache_present) {
-    return note(u.plan_source_off ? 'Plan limits come from what the CLI reports in chat. The usage bell in the top bar lists them.' : 'Reading your plan limits. The first figures take a few seconds after launch.');
-  }
-  const now = Date.now();
-  const [h5At, weekAt] = [Date.parse(u.h5_reset || ''), Date.parse(u.week_reset || '')];
-  const h5 = window.HuskUsagePace.pace('h5', { pct: u.h5_pct, resetAt: h5At }, now);
-  const week = window.HuskUsagePace.pace('week', { pct: u.week_pct, resetAt: weekAt }, now);
-  const says = window.HuskUsagePace.verdict(h5, week, now, clockPhrase);
-  return `<div class="sp-dials">${spDial('h5', '5-hour limit', h5, h5At)}${spDial('week', 'Weekly limit', week, weekAt)}</div>
-    ${h5.passed === null && week.passed === null ? '' : '<div class="sp-key"><span>Used</span><span>Time passed</span></div>'}
-    ${says ? `<p class="sp-say${says.hot ? ' is-hot' : ''}">${escapeHtml(says.text)}</p>` : ''}`;
-}
-// A branch name breaks after a slash first, and inside a part only when it has to.
-function spBranch(name) {
-  return String(name).split(/(?<=\/)/).map((part) => `<span class="sp-part">${escapeHtml(part)}</span>`).join('');
-}
-
-async function refreshStatusline() {
-  refreshShellStatusBar();
-  if (!lastStats) return;
-  const s = lastStats;
-  const u = s.usage || {};
-  // Stabilize the context reading: cache the last good one and fall back to it
-  // when a mid-turn poll returns no session or ctxTokens===0. The next good
-  // poll overwrites it, and activateTab() clears it on a session switch.
-  if (u.session && u.session.ctxTokens > 0) lastGoodCtx = u.session;
-  // The poll names the focused tab's agent; the page-wide kind is for the
-  // other pages, which follow the configured default.
-  const claudeTab = typeof s.agentIsClaude === 'boolean' ? s.agentIsClaude : agentKindCache === 'claude';
-  // The active agent CLI (claude, codex, copilot, ...), so its version row
-  // reflects whichever agent is selected, not a fixed one.
-  const agentName = (s.agent || 'claude').replace(/^\w/, (c) => c.toUpperCase());
-  const isCopilotAgent = String(s.agent || '').toLowerCase() === 'copilot';
-  const ws = s.workspace || {};
-  const g = ws.git || {};
-  const mcp = s.mcp || {};
-  const ses = u.session;
-
-  const repo = !ws.name ? '' : !g.isRepo
-    ? spRow('Branch', g.gitAvailable === false ? 'Git is not available' : 'Not a git repository')
-    : [
-      spRow('Branch', '', { html: spBranch(g.branch || 'detached'), go: g.branch ? 'Copy' : '', act: 'copy-branch', title: g.branch || '' }),
-      spRow('Commits', [g.ahead ? `${g.ahead} ahead` : '', g.behind ? `${g.behind} behind` : ''].filter(Boolean).join(', ') + (g.ahead || g.behind ? (g.upstream ? ` of ${g.upstream}` : '') : g.upstream ? `Up to date with ${g.upstream}` : 'Not published')),
-      spRow('Changes', g.dirty > 0 ? spCount(g.dirty, 'uncommitted file', 'uncommitted files') : 'None', g.dirty > 0 ? { go: 'Review', act: 'changes' } : {}),
-    ].join('');
-
-  const tool = (value, label, act) => `<button type="button" data-act="${act}"><b>${escapeHtml(value)}</b><span>${label}</span></button>`;
-  const tools = [
-    tool(s.skills, 'Skills', 'skills'),
-    s.hooksApplicable ? tool(s.hooks, 'Hooks', 'hooks') : '',
-    tool(s.workflows, 'Workflows', 'workflows'),
-    mcp.supported ? tool(`${mcp.enabled} of ${mcp.count}`, 'MCP running', 'mcp') : '',
-  ].join('');
-
-  const use = TABS.get(activeTabId)?.mode === 'chat' ? null : focusedContextUse();
-  const pinned = pinnedAgentLabel();
-  const kept = (label, value) => (value ? spRow(label, fmtThousands(value)) : '');
-  const rows = [
-    // A native chat shows its own context meter under the message box.
-    use ? spRow('Context', `${fmtCtx(use.used)} of ${fmtCtx(use.size)}, ${fmtPct(use.pct)}`) : '',
-    ses ? spRow('Session', spCount(ses.turns, 'turn', 'turns') + (ses.partialTokens ? '' : `, ${fmtThousands(ses.tokens)} tokens`)) : '',
-    ...(ses && isCopilotAgent ? [
-      kept('Current tokens', ses.currentTokens), kept('Conversation', ses.conversationTokens), kept('Output tokens', ses.outputTokens), kept('Reasoning', ses.reasoningTokens),
-      ses.cacheReadTokens || ses.cacheWriteTokens ? spRow('Cache', `${fmtThousands(ses.cacheReadTokens || 0)} read, ${fmtThousands(ses.cacheWriteTokens || 0)} written`) : '',
-      ses.systemTokens || ses.toolDefinitionsTokens ? spRow('System, tools', `${fmtThousands(ses.systemTokens || 0)}, ${fmtThousands(ses.toolDefinitionsTokens || 0)}`) : '',
-      kept('Premium requests', ses.premiumRequests),
-      ses.apiDurationMs ? spRow('API time', fmtMs(ses.apiDurationMs)) : '',
-    ] : []),
-    u.api_cost ? spRow('API cost', `$${u.api_cost}`) : '',
-    u.extra_limit ? spRow('Extra usage', `$${u.extra_used} of $${u.extra_limit}`) : '',
-    u.session_cost ? spRow('Session cost', String(u.session_cost)) : '',
-    pinned ? spRow('Agents', pinned) : '',
-    spRow(`${agentName} version`, s.agentVersion || 'Unknown'),
-    spRow('Husk version', s.huskVer || ''),
-  ].join('');
-
-  const html = `${spLimits(u, claudeTab, isCopilotAgent)}
-    ${repo ? `<div class="sp-rows">${repo}</div>` : ''}
-    <div class="sp-tools">${tools}</div>
-    <div class="sp-rows">${rows}</div>`;
-  const box = $('#sp-content');
-  // Most polls change nothing, and a repaint would drop the focus and the hover.
-  if (!box || box.dataset.painted === html) return;
-  box.dataset.painted = html;
-  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.act : '';
-  // eslint-disable-next-line no-unsanitized/property -- Every value is escaped by spRow, spDial or here.
-  box.innerHTML = html;
-  if (focused) box.querySelector(`[data-act="${CSS.escape(focused)}"]`)?.focus();
-}
-$('#sp-content')?.addEventListener('click', (e) => {
-  const act = e.target.closest('[data-act]')?.dataset.act;
-  if (!act) return;
-  if (act.startsWith('dial-')) { spResetAsClock = !spResetAsClock; refreshStatusline(); }
-  else if (act === 'copy-branch') navigator.clipboard.writeText(lastStats.workspace.git.branch).then(() => toast('Branch name copied', 'success'), () => toast('Could not copy the branch name', 'error'));
-  else if (act === 'changes') { setPage('chat'); window.ChatCanvas.open({ tab: 'changes' }); }
-  else if (act === 'hooks') window.husk.fs.open(lastStats.hooksDir);
-  else setPage(act);
-});
-
 // Trim a path to its last three segments so a deep one still ends in the part
 // that names it.
 const SHORT_PATH_SEGMENTS = 3;
@@ -5469,18 +5369,6 @@ function shortPath(p) {
   const parts = String(p || '').split('/').filter(Boolean);
   if (parts.length <= SHORT_PATH_SEGMENTS) return String(p || '');
   return '…/' + parts.slice(-SHORT_PATH_SEGMENTS).join('/');
-}
-
-// The names pinned to this chat, as one phrase.
-function pinnedAgentLabel() {
-  const active = getActiveProfileIds()
-    .map((id) => profilesCache.find((p) => p.id === id))
-    .filter(Boolean);
-  if (!active.length) return '';
-  if (active.length === 1) return active[0].name;
-  if (active.length === 2) return `${active[0].name}, ${active[1].name}`;
-  // Past two names, the count stands in for them.
-  return `${active.length} agents pinned`;
 }
 
 // The folder this session works in, and its display name.
@@ -15188,8 +15076,8 @@ $('#pref-cli-add').addEventListener('submit', async (e) => {
 });
 // When agents may open the browser, and the isolated one websites open in.
 const BROWSER_OPEN = {
-  auto: 'Pages open by themselves. A website you did not mention asks once.',
-  ask: 'Husk asks in the chat first, unless your message names the page.',
+  auto: 'Pages open by themselves. A website you did not mention asks once. On one you agreed to, the agent does all your task needs, signing in included.',
+  ask: 'Husk asks in the chat first, unless your message names the page. Passwords, keys and clicks that are hard to take back ask as well.',
   never: 'Agents are left without the browser. You can still open pages yourself.',
 };
 function paintBrowserPrefs() {

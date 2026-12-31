@@ -21,7 +21,7 @@ const timed = (work, ms) => { let timer; return Promise.race([work, new Promise(
 // addresses. emit(key, { type: 'state' | 'error' | 'failed' | 'link', ... });
 // paused(key) says whether the user has stopped the agent there, typed(key) that
 // they are typing on the page.
-function createPreviewViews({ WebContentsView, getWindow, emit, paused = () => false, typed = () => {}, color }) {
+function createPreviewViews({ WebContentsView, getWindow, emit, paused = () => false, typed = () => {}, color, name = () => '' }) {
   const views = new Map(); // key -> { view, asked, errors, failed, driver }
   const embeds = new Map(); // key -> the outside sites its pages may show inside them
 
@@ -81,7 +81,7 @@ function createPreviewViews({ WebContentsView, getWindow, emit, paused = () => f
         return (image.getSize().width > 1200 ? image.resize({ width: 1200 }) : image).toJPEG(80).toString('base64');
       },
       size: () => entry.view.getBounds(),
-      click: mine((x, y) => { mouse('mouseMove', x, y); for (const type of ['mouseDown', 'mouseUp']) mouse(type, x, y, { button: 'left', clickCount: 1 }); }),
+      click: mine((x, y) => { entry.clickedAt = Date.now(); mouse('mouseMove', x, y); for (const type of ['mouseDown', 'mouseUp']) mouse(type, x, y, { button: 'left', clickCount: 1 }); }),
       wheel: mine((x, y, dy) => mouse('mouseWheel', x, y, { deltaX: 0, deltaY: -dy, canScroll: true })),
       key: mine((name) => {
         const keyCode = name.replace(/^Arrow/, '');
@@ -104,9 +104,9 @@ function createPreviewViews({ WebContentsView, getWindow, emit, paused = () => f
 
   function create(key) {
     const view = new WebContentsView({ webPreferences: { partition: `preview-${key}-${Date.now()}`, sandbox: true, contextIsolation: true, nodeIntegration: false } });
-    const entry = { view, asked: '', errors: [], failed: [], moves: 0, wanted: null, wantedAt: 0, stayed: false, leaving: false, ending: false, pressing: false };
+    const entry = { view, asked: '', errors: [], failed: [], moves: 0, wanted: null, wantedAt: 0, stayed: false, leaving: false, ending: false, pressing: false, clickedAt: 0 };
     const wc = view.webContents;
-    entry.driver = createDriver(hands(key, entry), { tell: (text) => emit(key, { type: 'agent', text }), color });
+    entry.driver = createDriver(hands(key, entry), { tell: (text) => emit(key, { type: 'agent', text }), color, name: () => name(key) });
     view.setBackgroundColor('#ffffff');
     wc.session.setPermissionRequestHandler((_wc, _permission, answer) => answer(false));
     wc.session.setPermissionCheckHandler(() => false);
@@ -164,6 +164,8 @@ function createPreviewViews({ WebContentsView, getWindow, emit, paused = () => f
       try { if (win) win.contentView.removeChildView(view); } catch (_) {}
       emit(key, { type: 'failed', text: 'The page closed itself.', page: true });
     });
+    // The agent's own click comes by here too, a moment after it was sent.
+    wc.on('before-mouse-event', (_event, input) => { if (input.type === 'mouseDown' && Date.now() - entry.clickedAt > 400) emit(key, { type: 'touched' }); });
     wc.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown' || entry.pressing) return;
       const mod = input.control || input.meta;

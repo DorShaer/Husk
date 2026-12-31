@@ -10,13 +10,15 @@ window.HuskPreview = (() => {
   const TRIES = 15;
   const ERRORS_KEEP = 20;
   const STEPS_KEEP = 60;
+  const DONE_MS = 8000; // how long the panel says that the agent is done
+  const IDLE_MS = 10000; // without a reply to go by, the agent is done after this long
   const NARROW = 480; // below this the page is no wider than a phone
   const EDGE = 10; // the panel's resize handles reach this far over the page
   const WIDTHS = [['full', 'Full width', 'desktop'], ['tablet', 'Tablet', 'tablet'], ['phone', 'Phone', 'phone']];
   const MAC = /mac/i.test(navigator.platform);
   const hooks = {
     tab: () => null, cwd: () => '', short: (p) => p, mode: () => 'auto', takesPictures: () => false, attach: () => {}, send: () => {}, menu: () => {}, settings: () => {},
-    reveal: () => {}, repaint: () => {}, mark: () => {}, toast: () => {}, working: () => false,
+    reveal: () => {}, repaint: () => {}, mark: () => {}, toast: () => {}, working: () => false, agent: () => 'The agent', doing: () => ({ word: '', mark: '', asks: false }),
   };
   const chats = new Map(); // tab id -> state
 
@@ -24,7 +26,7 @@ window.HuskPreview = (() => {
     if (!chats.has(id)) {
       chats.set(id, {
         web: false, url: '', at: '', real: '', phase: 'none', shown: '', load: false, errors: [], log: '', step: '', code: '', running: false, site: '', width: 'full',
-        back: false, forward: false, loading: false, seen: new Set(), trying: 0, options: null, asked: false, waiting: false, adopted: false, marking: null, doing: '', held: '', wanted: false, steps: [], picture: null, notice: null, before: null, prior: null, retriedAt: 0,
+        back: false, forward: false, loading: false, seen: new Set(), trying: 0, options: null, asked: false, waiting: false, adopted: false, marking: null, doing: '', using: null, held: '', wanted: false, steps: [], picture: null, notice: null, before: null, prior: null, retriedAt: 0,
       });
     }
     return chats.get(id);
@@ -177,7 +179,7 @@ window.HuskPreview = (() => {
   async function stop(id) {
     const st = stateOf(id);
     endMark(st);
-    Object.assign(st, { running: false, web: false, phase: 'none', url: '', at: '', real: '', site: '', errors: [], options: null, held: '', picture: freed(st), doing: '', notice: null, prior: null });
+    Object.assign(st, { running: false, web: false, phase: 'none', url: '', at: '', real: '', site: '', errors: [], options: null, held: '', picture: freed(st), doing: '', using: null, notice: null, prior: null });
     changed(id);
     await window.husk.preview.stop(id);
   }
@@ -199,7 +201,7 @@ window.HuskPreview = (() => {
   function ready() { for (const [id, st] of chats) if (st.phase === 'setup') window.husk.preview.web({ key: id, url: st.url }); }
 
   // Things only the page in front may report.
-  const OF_PAGE = new Set(['state', 'error', 'reset', 'failed', 'cursor', 'said', 'held', 'dialog', 'agent', 'unsaved', 'embed', 'leave']);
+  const OF_PAGE = new Set(['state', 'error', 'reset', 'failed', 'cursor', 'said', 'held', 'dialog', 'agent', 'unsaved', 'embed', 'leave', 'touched']);
 
   window.husk.preview.onEvent(async (id, ev) => {
     if (ev.type === 'frame') { drew(id, ev); return; }
@@ -209,7 +211,7 @@ window.HuskPreview = (() => {
     if (OF_PAGE.has(ev.type) && ev.web !== undefined && ev.web !== st.web) return;
     switch (ev.type) {
       case 'built': built(id, ev).catch(() => {}); break;
-      case 'opened': st.site = ev.site || ''; open(id, ev.url, { loaded: true, asked: true, web: !!ev.web, agent: !!ev.agent }); break;
+      case 'opened': if (ev.agent) agentDid(id, st, 'Opening the page'); st.site = ev.site || ''; open(id, ev.url, { loaded: true, asked: true, web: !!ev.web, agent: !!ev.agent }); break;
       case 'starting':
         // A page that is up stays, under its own address, until the next one takes its place.
         leftFor(st, true);
@@ -224,9 +226,9 @@ window.HuskPreview = (() => {
       case 'held':
         st.held = ev.on ? (ev.typing ? 'typing' : 'user') : '';
         st.wanted = false;
-        if (ev.typing && here && !st.told && hooks.working(id)) { st.told = true; hooks.toast('The agent is paused while you type here. Press Resume, or send a message, to let it go on.'); }
         if (here) sync();
         break;
+      case 'touched': touched(id, st); break;
       // The agent was turned away, so the way to let it back shows.
       case 'waiting': st.wanted = true; if (here) sync(); break;
       case 'cursor': if (here && ui) ui.screen.style.cursor = ev.name; break;
@@ -261,7 +263,7 @@ window.HuskPreview = (() => {
         if (st.web) { Object.assign(st, { loading: false, at: st.real || st.at }); if (here) { hooks.toast(ev.text); sync(); } break; }
         if (here && Date.now() - st.retriedAt < 10000) hooks.toast('Still not responding.');
         Object.assign(st, { phase: 'down', code: ev.page ? 'page' : '', log: ev.text, retriedAt: 0 }); changed(id); break;
-      case 'ended': if (!st.web) break; Object.assign(st, { phase: 'ended', log: ev.text, code: ev.code, held: '', doing: '', notice: null }); changed(id); break;
+      case 'ended': if (!st.web) break; Object.assign(st, { phase: 'ended', log: ev.text, code: ev.code, held: '', doing: '', using: null, notice: null }); changed(id); break;
       case 'step': st.step = ev.label; changed(id); break;
       case 'url': tryRun(id, st, ev.url); break;
       case 'quiet': if (st.phase === 'starting' && !st.web) { st.phase = 'quiet'; st.log = ev.log; changed(id); } break;
@@ -289,10 +291,47 @@ window.HuskPreview = (() => {
     st.steps = st.steps.concat({ at: Date.now(), text }).slice(-STEPS_KEEP);
     clearTimeout(st.doneTimer);
     st.doneTimer = setTimeout(() => { st.doing = ''; if (id === hooks.tab()) sync(); mark(); }, 2600);
+    if (!st.using || st.using.endedAt) st.using = { at: Date.now(), last: 0, steps: 0, turn: false, endedAt: 0 };
+    st.using.last = Date.now();
+    st.using.steps++;
+    follows(id, st);
     if (id === hooks.tab()) sync();
   }
+
+  // From its first move on the page to the end of its reply, the page is the agent's.
+  // The bar under it stays all that time, so the page keeps its size.
+  function follows(id, st) {
+    clearTimeout(st.usingTimer);
+    st.usingTimer = setTimeout(() => {
+      const u = st.using;
+      if (!u || chats.get(id) !== st) return;
+      const now = Date.now();
+      const working = hooks.working(id);
+      u.turn = u.turn || working;
+      const over = u.turn ? !working : now - u.last > IDLE_MS;
+      if (!u.endedAt && over && !st.doing) u.endedAt = now;
+      if (u.endedAt && (st.held || (now - u.endedAt > DONE_MS && !(id === hooks.tab() && mounted() && ui.control.matches(':hover'))))) st.using = null;
+      if (id === hooks.tab()) sync();
+      mark();
+      follows(id, st);
+    }, 500);
+  }
+  // Who has the page: 'on' the agent, 'ask' it waits for a yes, 'away' it is busy with
+  // something else, 'held' the user took it, 'done' it has just finished, or ''.
+  function whose(id, st) {
+    if (st.phase !== 'live') return '';
+    if (st.held) return st.held === 'user' || st.wanted || hooks.working(id) ? 'held' : '';
+    if (!st.using) return '';
+    if (st.using.endedAt) return 'done';
+    const { mark: now, asks } = hooks.doing(id);
+    if (asks) return 'ask';
+    return st.doing || !hooks.working(id) || ['page', 'think', 'write'].includes(now) ? 'on' : 'away';
+  }
+  // A click on a page the agent is using takes it back, until the next message. With no
+  // reply running there is nothing to stop.
+  function touched(id, st) { if (hooks.working(id) && whose(id, st) === 'on') window.husk.preview.hold(id, true, true); }
   // The header button carries a dot while a page is open that is not on screen.
-  function mark() { const st = chats.get(hooks.tab()); hooks.mark({ open: !!st && ['live', 'starting'].includes(st.phase), busy: !!st && !!st.doing }); }
+  function mark() { const st = chats.get(hooks.tab()); hooks.mark({ open: !!st && ['live', 'starting'].includes(st.phase), busy: !!st && whose(hooks.tab(), st) === 'on' }); }
 
   // ── the panel ──
 
@@ -313,13 +352,8 @@ window.HuskPreview = (() => {
     const input = el('input', 'pv-input');
     Object.assign(input, { type: 'text', spellcheck: false, autocomplete: 'off', placeholder: 'Address or search' });
     input.setAttribute('aria-label', 'Page address');
-    const doing = el('span', 'pv-doing');
-    doing.setAttribute('role', 'status');
-    const doingText = el('span', 'pv-doing-text');
-    doing.append(icon('cursor', 16), doingText);
-    const agent = button('pv-agent', '', on((id, st) => window.husk.preview.hold(id, !st.held)));
     const out = iconButton('pv-out', 'external', 'Open in your own browser', on((_id, st) => window.husk.urls.openExternal(st.at || st.url)));
-    address.append(kind, shown, input, doing, agent, out);
+    address.append(kind, shown, input, out);
     address.addEventListener('mousedown', (e) => { if (e.target !== input && !e.target.closest('button')) { e.preventDefault(); input.focus(); } });
     input.addEventListener('focus', () => { const [, st] = current(); address.classList.add('is-editing'); input.value = st ? typedForm(st) : ''; input.select(); });
     input.addEventListener('blur', () => address.classList.remove('is-editing'));
@@ -350,9 +384,20 @@ window.HuskPreview = (() => {
     const keys = el('textarea', 'pv-keys');
     keys.setAttribute('aria-label', 'Web page. Press Shift and Escape to leave it.');
     Object.assign(keys, { spellcheck: false, autocomplete: 'off' });
-    stage.append(progress, page, place);
-    root.append(bar, notice, stage);
-    ui = { root, back, forward, reload, address, kind, shown, input, doing, doingText, agent, out, errs, point, device, more, notice, stage, progress, page, place, screen, keys, key: '' };
+    stage.append(progress, page, place, el('div', 'pv-ring'));
+    const control = el('div', 'pv-control');
+    const sign = el('span', 'pv-control-mark');
+    const moving = el('span', 'pv-control-mark');
+    const says = el('span', 'pv-control-says');
+    says.setAttribute('role', 'status');
+    const who = el('b', 'pv-who');
+    const doing = el('span', 'pv-doing-text');
+    says.append(who, doing);
+    const agent = button('pv-agent', '', on((id, st) => window.husk.preview.hold(id, !st.held)));
+    const steps = button('pv-steps', 'See the steps', on((_id, st) => stepsMenu(steps, st)));
+    control.append(sign, says, agent, steps);
+    root.append(bar, notice, stage, control);
+    ui = { root, back, forward, reload, address, kind, shown, input, control, sign, mark: moving, who, doing, agent, steps, out, errs, point, device, more, notice, stage, progress, page, place, screen, keys, key: '' };
     wireScreen();
     return ui;
   }
@@ -397,7 +442,6 @@ window.HuskPreview = (() => {
     swap(ui.reload, live && st.loading ? 'close' : 'reload', live && st.loading ? 'Stop loading' : 'Reload the page');
     ui.progress.hidden = !(live && st.loading) && st.phase !== 'starting';
     ui.place.dataset.width = st.width;
-    ui.place.classList.toggle('is-agent', live && !!st.doing && !st.held);
 
     const url = st.at || st.url;
     const has = !!url && st.phase !== 'none';
@@ -410,15 +454,8 @@ window.HuskPreview = (() => {
     const look = !has ? ['globe', ''] : st.web ? (plain ? ['open', 'In the isolated browser. This site is not encrypted.'] : ['isolated', 'In the isolated browser: the page cannot reach this computer\'s files or network.']) : ['laptop', 'On this computer'];
     swap(ui.kind, look[0], look[1], 16);
     ui.kind.dataset.kind = !has ? '' : plain ? 'plain' : st.web ? 'web' : 'local';
-    const busy = live && !!st.doing && !st.held;
-    ui.address.classList.toggle('is-doing', busy);
-    ui.doingText.textContent = busy ? st.doing : '';
-    ui.agent.hidden = !busy && !(live && st.held && (st.held === 'user' || st.wanted || hooks.working(id)));
-    ui.agent.replaceChildren(icon(st.held ? 'play' : 'pause', 13), el('span', '', st.held ? 'Resume' : 'Pause'));
-    ui.agent.title = st.held ? 'The agent is paused on this page. Let it go on' : 'Pause the agent on this page';
-    ui.agent.setAttribute('aria-label', ui.agent.title);
-    ui.agent.classList.toggle('is-held', !!st.held);
-    ui.out.hidden = !live || !ui.agent.hidden || (!!st.site && !st.web);
+    paintControl(id, st);
+    ui.out.hidden = !live || (!!st.site && !st.web);
 
     ui.errs.hidden = !live || !st.errors.length;
     ui.errs.replaceChildren(icon('alert', 16), document.createTextNode(String(st.errors.length)));
@@ -435,6 +472,41 @@ window.HuskPreview = (() => {
     const width = WIDTHS.find((w) => w[0] === st.width);
     swap(ui.device, st.width === 'full' ? 'phone' : width[2], st.width === 'full' ? 'Phone width' : `${width[1]} width. Click for full width`);
     ui.device.setAttribute('aria-pressed', String(st.width !== 'full'));
+  }
+  // The bar under the page and the light around it: who has the page, and the way to
+  // take it or give it back.
+  function paintControl(id, st) {
+    const now = whose(id, st);
+    ui.stage.dataset.agent = now;
+    ui.control.hidden = !now;
+    ui.control.dataset.state = now;
+    ui.agent.hidden = now !== 'on' && now !== 'held';
+    ui.steps.hidden = now !== 'done';
+    if (!now) { ui.doing.textContent = ''; return; }
+    const name = hooks.agent(id);
+    const { word, mark: busy } = hooks.doing(id);
+    const u = st.using;
+    const [mark, who, what] = {
+      on: () => ['page', `${name} is using this page`, st.doing || 'Thinking'],
+      ask: () => ['approve', `${name} needs your yes`, 'Answer in the chat'],
+      away: () => [busy, `${name} left the page for now`, word],
+      held: () => ['pause', 'You have the page', `${name} is waiting`],
+      done: () => ['check', `${name} is done here`, `${u.steps} ${u.steps === 1 ? 'step' : 'steps'} in ${window.HuskToolSteps.stepTime(u.last - u.at)}`],
+    }[now]();
+    const still = mark === 'pause' || mark === 'check';
+    const sign = still ? mark : 'moving';
+    // Put in only when it is another one, or its movement would start over each time.
+    if (ui.sign.dataset.sign !== sign) { ui.sign.dataset.sign = sign; ui.sign.replaceChildren(still ? icon(mark, 18) : ui.mark); }
+    if (!still) window.HuskMarks.put(ui.mark, mark);
+    // Said again only when it changed, for a screen reader.
+    if (ui.who.textContent !== who) ui.who.textContent = who;
+    if (ui.doing.textContent !== what) ui.doing.textContent = what;
+    ui.doing.title = what;
+    const label = st.held ? 'Give it back' : 'Take over';
+    if (ui.agent.textContent !== label) ui.agent.textContent = label;
+    ui.agent.title = st.held ? 'The agent is paused on this page. Let it go on' : 'Pause the agent and use the page yourself. A click on the page does the same';
+    ui.agent.setAttribute('aria-label', `${label}. ${ui.agent.title}`);
+    ui.agent.classList.toggle('is-held', !!st.held);
   }
   // A long host keeps its end, which says whose it is.
   const hostOf = (host) => { const h = host.replace(/^www\./, ''); return h.length > 34 ? `…${h.slice(-33)}` : h; };
@@ -467,6 +539,10 @@ window.HuskPreview = (() => {
     if (node.tagName === 'BUTTON') node.setAttribute('aria-label', title);
   }
 
+  function stepsMenu(anchor, st) {
+    hooks.menu(anchor, [{ title: 'What the agent did here' }, ...st.steps.slice(-20).map((s) => ({ note: s.text, sub: new Date(s.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }))], { width: 300, below: true });
+  }
+
   function moreMenu(id, st) {
     const live = st.phase === 'live';
     const items = [];
@@ -475,7 +551,7 @@ window.HuskPreview = (() => {
       if (st.web || !st.site) items.push({ label: 'Open in your own browser', icon: icon('external', 16), run: () => window.husk.urls.openExternal(st.at || st.url) });
       items.push({ label: st.held ? 'Let the agent use this page' : 'Pause the agent on this page', icon: icon(st.held ? 'play' : 'pause', 16), run: () => window.husk.preview.hold(id, !st.held) });
     }
-    if (st.steps.length) items.push({ label: 'What the agent did here', icon: icon('list', 16), run: () => hooks.menu(ui.more, [{ title: 'What the agent did here' }, ...st.steps.slice(-20).map((s) => ({ note: s.text, sub: new Date(s.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }))], { width: 300, below: true }) });
+    if (st.steps.length) items.push({ label: 'What the agent did here', icon: icon('list', 16), run: () => stepsMenu(ui.more, st) });
     if (live && ui.root.clientWidth > NARROW) { items.push({ heading: 'Page width' }); for (const [value, label, shape] of WIDTHS) items.push({ label, icon: icon(shape, 16), current: st.width === value, run: () => { st.width = value; sync(); } }); }
     if (items.length) items.push({ line: true });
     items.push({ label: 'Browser settings', icon: icon('settings', 16), run: () => hooks.settings() });
@@ -658,6 +734,8 @@ window.HuskPreview = (() => {
       e.preventDefault();
       keys.focus({ preventScroll: true });
       const count = e.detail;
+      const [id, st] = current();
+      if (id) touched(id, st);
       screen.dataset.down = '1';
       send({ kind: 'down', ...at(e), button: e.button, buttons: e.buttons, count, ...mods(e) });
       const up = (u) => {

@@ -27,7 +27,6 @@
     think: [['path', { d: 'M9 18h6M10 21h4' }], ['path', { d: 'M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z' }]],
     other: [['path', { d: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z' }]],
     // The Brain page's own icon, as in the navigation rail.
-    brain: [['path', { d: 'M12 6.5A2.5 2.5 0 0 0 9.5 4a3 3 0 0 0-3 3 3.2 3.2 0 0 0-2 5.4A3.2 3.2 0 0 0 6.2 17 3 3 0 0 0 12 17.5z' }], ['path', { d: 'M12 6.5A2.5 2.5 0 0 1 14.5 4a3 3 0 0 1 3 3 3.2 3.2 0 0 1 2 5.4 3.2 3.2 0 0 1-1.7 4.6A3 3 0 0 1 12 17.5z' }], ['path', { d: 'M12 10.5H9.5M12 14h2.5' }]],
     chevron: [['path', { d: 'M9 6l6 6-6 6' }]],
     send: [['path', { d: 'M12 19V5' }], ['path', { d: 'M5 12l7-7 7 7' }]],
     stop: [['rect', { x: '7', y: '7', width: '10', height: '10', rx: '1.5', fill: 'currentColor' }]],
@@ -36,7 +35,6 @@
     plan: [['path', { d: 'M9 6h11M9 12h11M9 18h11' }], ['path', { d: 'M4 6h.01M4 12h.01M4 18h.01' }]],
     check: [['path', { d: 'M5 12.5l4.5 4.5L19 7.5' }]],
     cross: [['path', { d: 'M7 7l10 10M17 7L7 17' }]],
-    lock: [['rect', { x: '5', y: '11', width: '14', height: '9', rx: '2' }], ['path', { d: 'M8 11V8a4 4 0 0 1 8 0v3' }]],
     copy: [['rect', { x: '9', y: '9', width: '11', height: '11', rx: '2' }], ['path', { d: 'M5 15V6a2 2 0 0 1 2-2h8' }]],
     rerun: [['path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }], ['path', { d: 'M3 3v5h5' }]],
     terminal: [['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }], ['path', { d: 'M7 9l3 3-3 3' }], ['path', { d: 'M12 15h5' }]],
@@ -479,7 +477,8 @@
     const typing = el('div', 'chat-typing');
     typing.setAttribute('role', 'status');
     typing.setAttribute('aria-live', 'polite');
-    typing.appendChild(window.HuskWorkingBars());
+    const typingMark = el('span', 'chat-typing-mark');
+    typing.appendChild(typingMark);
     const typingLabel = el('span', 'chat-typing-label', 'Thinking');
     typing.appendChild(typingLabel);
     const empty = el('div', 'chat-empty-hint');
@@ -757,6 +756,7 @@
       holdBar.hidden = !hold;
       if (!hold) return;
       const waits = queued.length || hold.failed;
+      holdBar.appendChild(window.HuskMarks.make('limit'));
       holdBar.appendChild(el('span', 'chat-hold-text', hold.until
         ? `Usage limit reached. Resets ${clockAt(hold.until)}.${queued.length ? ' Queued messages send then.' : ''}`
         : `Usage limit reached. ${agentName} did not say when it resets.`));
@@ -1550,8 +1550,7 @@
       head.type = 'button';
       head.setAttribute('aria-expanded', 'false');
       const label = el('span', 'chat-thought-label', 'Thinking');
-      const mark = icon('brain', 'chat-thought-icon');
-      mark.setAttribute('viewBox', '2 2.25 20 20');
+      const mark = el('span', 'chat-thought-icon');
       head.append(mark, label);
       head.appendChild(icon('chevron', 'chat-chev'));
       const body = el('div', 'chat-thought-body cmd');
@@ -1575,6 +1574,7 @@
           dirty = true;
           row.classList.toggle('is-live', !!it.open);
           label.textContent = it.open ? 'Thinking' : 'Thought';
+          window.HuskMarks.put(mark, it.open ? 'think' : 'thought');
           if (!body.hidden) paintBody();
         },
       };
@@ -1824,8 +1824,9 @@
             glyph.dataset.state = shown;
             glyph.setAttribute('role', 'img');
             glyph.setAttribute('aria-label', TOOL_STATE[shown]);
-            glyph.replaceChildren(isWaiting ? icon('lock') : status === 'running' ? window.HuskWorkingBars() : el('span', 'chat-tool-dot'));
+            if (status !== 'running') window.HuskMarks.put(glyph, '', () => glyph.replaceChildren(el('span', 'chat-tool-dot')));
           }
+          if (status === 'running') window.HuskMarks.put(glyph, isWaiting ? 'approve' : ev && ev.callDoing ? ev.callDoing(it).mark : 'run');
           const file = status === 'done' && typeof o.onOpenFile === 'function' ? writtenPath(it) || picturePath(it) : '';
           const picture = picturePath(it);
           if (picture !== shownPicture) {
@@ -1920,8 +1921,10 @@
         if (sig !== run.sig) {
           run.sig = sig;
           const failed = calls.filter((c) => c.status === 'error').length;
-          mark.replaceChildren(live ? window.HuskWorkingBars() : icon('check'));
-          what.textContent = live ? `Working, step ${calls.length}` : `${calls.length} steps`;
+          const asks = live && calls.some((c) => c.status === 'running' && waiting.has(c.id));
+          window.HuskMarks.put(mark, live ? (asks ? 'approve' : 'work') : '');
+          if (!live) mark.replaceChildren(icon('check'));
+          what.textContent = live ? `${asks ? 'Waiting for you' : 'Working'}, step ${calls.length}` : `${calls.length} steps`;
           bad.textContent = failed ? `${failed} failed` : '';
           strip.replaceChildren(...calls.map((c) => {
             const b = el('button', 'chat-run-piece');
@@ -2615,7 +2618,8 @@
       // A step going on in a run already says what is happening.
       const inRun = [...runs.values()].some((r) => r.group.live && r.group.calls.some((c) => c.status === 'running'));
       const show = running && !exited && !pendingPerm && !streaming && !inRun;
-      typingLabel.textContent = ev && ev.threadActivity ? ev.threadActivity(state) : 'Thinking';
+      const now = ev && ev.doing ? ev.doing(state) : { word: 'Thinking', mark: 'think' };
+      window.HuskMarks.put(typingMark, now.mark, () => { typingLabel.textContent = now.word; });
       if (queueBox.parentNode === list && list.lastElementChild !== queueBox && (!typing.parentNode || list.lastElementChild !== typing)) list.appendChild(queueBox);
       if (show) { if (typing.parentNode !== list || list.lastElementChild !== typing) list.appendChild(typing); }
       else if (typing.parentNode) typing.remove();

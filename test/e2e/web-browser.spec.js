@@ -137,14 +137,18 @@ test('a website the user names opens at once, away from this computer, and the a
     const next = await a.use('act', { action: 'click', target: numberOf(seen.text, 'Next') });
     expect(next.text).toContain('Title: Next');
 
-    // Keys and passwords are not an agent's to type.
+    // The user sent it here, so it signs in, types keys and submits without a question.
     for (const [label, text] of [['Password', 'hunter2'], ['Search', `ghp_${'a'.repeat(36)}`]]) {
-      const no = await a.use('act', { action: 'type', target: numberOf(next.text, label), text });
-      expect(no.error, label).toBe(true);
+      const typed = await a.use('act', { action: 'type', target: numberOf(next.text, label), text });
+      expect(typed.error, typed.text).toBe(false);
     }
-    expect((await a.use('open', { url: `http://shop.example/?q=ghp_${'a'.repeat(36)}` })).text).toContain('key or token');
-    expect((await a.use('look', {})).text).toContain('value "green tea"');
-    expect((await a.use('look', {})).text).not.toContain('hunter2');
+    // What a password field holds is still not read back.
+    const after = await a.use('look', {});
+    expect(after.text).toContain(`value "ghp_${'a'.repeat(36)}"`);
+    expect(after.text).not.toContain('hunter2');
+    expect((await a.use('act', { action: 'click', target: numberOf(after.text, 'Place order') })).text).toContain('Title: Paid');
+    expect((await a.use('open', { url: `http://shop.example/?q=ghp_${'a'.repeat(36)}` })).error).toBe(false);
+    await expect(card()).toHaveCount(0);
   } finally { a.end(); }
 });
 
@@ -207,20 +211,26 @@ test('addresses that are not public websites are refused, and a no is a no', asy
     await card().getByRole('button', { name: 'Not now' }).click();
     expect((await asked).text).toContain('said no');
     expect(docker.calls()).toEqual([]);
-    // Any site covers the rest of this chat, but not an address too long to be only a place.
+    // Any site covers the rest of this chat, whatever its address holds.
     const any = a.use('open', { url: 'http://shop.example/' });
     await card().getByRole('button', { name: 'Allow every site in this chat' }).click();
     expect((await any).error).toBe(false);
     expect((await a.use('open', { url: 'http://other.example/' })).text).toContain('Other place');
-    const long = a.use('open', { url: `http://shop.example/?d=${'x'.repeat(400)}` });
+    expect((await a.use('open', { url: `http://shop.example/?d=${'x'.repeat(400)}` })).error).toBe(false);
+    await expect.poll(colour).toBe(SHOP);
+    // Asked to ask first, Husk shows the address before it opens.
+    await win.evaluate(() => window.husk.config.set({ browserOpen: 'ask' }));
+    await say('go on');
+    const long = a.use('open', { url: `http://other.example/?d=${'x'.repeat(400)}` });
     await expect(card().locator('.chat-site-url')).toContainText('xxxx');
     await card().getByRole('button', { name: 'Not now' }).click();
     expect((await long).error).toBe(true);
-    await expect.poll(colour).toBe(OTHER);
+    await expect.poll(colour).toBe(SHOP);
   } finally { a.end(); }
 });
 
-test('the user typing on a page pauses the agent until it is handed back, and lasting clicks then ask', async () => {
+test('the user typing on a page pauses the agent until it is handed back, and who wants to be asked is, before lasting clicks and passwords', async () => {
+  await win.evaluate(() => window.husk.config.set({ browserOpen: 'ask' }));
   await say('open shop.example');
   const a = await browserAgent(homeDir);
   try {
@@ -244,6 +254,10 @@ test('the user typing on a page pauses the agent until it is handed back, and la
     const now = await a.use('look', {});
     expect(now.text).toContain('value "oolong שלום"');
 
+    const password = a.use('act', { action: 'type', target: numberOf(now.text, 'Password'), text: 'x' });
+    await expect(card().locator('.chat-site-ask')).toHaveText('Claude wants to type a password on');
+    await card().getByRole('button', { name: 'Not now' }).click();
+    expect((await password).text).toContain('said no');
     // From here a click that is hard to take back is the user's to allow.
     const order = a.use('act', { action: 'click', target: numberOf(now.text, 'Place order') });
     await expect(card().locator('.chat-site-ask')).toHaveText('Claude wants to click a button on');
@@ -482,7 +496,7 @@ test('the last page asked for wins, and a container that is still being made is 
   expect(docker.count()).toBe(0);
 });
 
-test('after a website was read, what it names on this computer is left alone, and a payment is the user\'s even when all is allowed', async () => {
+test('after a website was read, what it names on this computer is left alone, and a payment asks only who wants to be asked', async () => {
   await say('open shop.example');
   const a = await browserAgent(homeDir);
   try {
@@ -501,9 +515,13 @@ test('after a website was read, what it names on this computer is left alone, an
     await win.keyboard.type('tea');
     await say('shop.example is yours again');
     await expect(canvas.locator('.pv-agent.is-held')).toBeHidden();
+    // Allowing all commands is no answer to being asked about a site.
+    await win.evaluate(() => window.husk.config.set({ browserOpen: 'ask' }));
     const order = a.use('act', { action: 'click', target: numberOf(seen.text, 'Place order') });
     await expect(card().locator('.chat-site-says q')).toHaveText('Place order');
     await card().getByRole('button', { name: 'Not now' }).click();
     expect((await order).text).toContain('said no');
+    await win.evaluate(() => window.husk.config.set({ browserOpen: 'auto' }));
+    expect((await a.use('act', { action: 'click', target: numberOf(seen.text, 'Place order') })).text).toContain('Title: Paid');
   } finally { a.end(); }
 });

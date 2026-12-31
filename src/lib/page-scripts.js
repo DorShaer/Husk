@@ -119,7 +119,7 @@ function locate(n) {
   while (top && top.shadowRoot && top.shadowRoot.elementFromPoint(x, y) && top.shadowRoot.elementFromPoint(x, y) !== top) top = top.shadowRoot.elementFromPoint(x, y);
   const wrap = top && top.closest('label');
   return {
-    x: Math.round(x), y: Math.round(y), label, covered: !!top && !el.contains(top) && !top.contains(el) && !(wrap && wrap.control === el), changed: !!w.names && w.names[n - 1] !== label,
+    x: Math.round(x), y: Math.round(y), width: Math.round(r.width), height: Math.round(r.height), label, covered: !!top && !el.contains(top) && !top.contains(el) && !(wrap && wrap.control === el), changed: !!w.names && w.names[n - 1] !== label,
     secret: guarded(el),
     // Whether it takes text, and whether using it sends a form.
     field: el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(?:submit|button|reset|image|checkbox|radio|file|range|color|hidden)$/.test(el.type)),
@@ -251,8 +251,8 @@ function focused() {
   return { label: called(el), field: el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(?:submit|button|reset|image|checkbox|radio|file|range|color)$/.test(el.type)) };
 }
 
-// The agent's cursor, drawn over the page: a name beside it and a ring when it
-// presses. at: { x, y, label?, press?, color? } moves it, 'hide' and 'show' keep
+// The agent's cursor, drawn over the page: a name beside it, a ring when it presses
+// and a frame around what it uses. at: { x, y, width?, height?, label?, press?, color? } moves it, 'hide' and 'show' keep
 // it out of a picture, null takes it away.
 function pointer(at) {
   const id = 'husk-agent-pointer';
@@ -277,15 +277,23 @@ function pointer(at) {
     svg.append(path);
     const name = document.createElement('div');
     name.style.cssText = 'position:absolute;left:16px;top:17px;padding:2px 8px;border-radius:999px;color:#fff;font:500 11px/16px system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.3)';
-    host.append(ring, svg, name);
+    const frame = document.createElement('div');
+    frame.style.cssText = 'position:absolute;box-sizing:border-box;border-radius:9px;opacity:0;transition:opacity .2s .3s';
+    host.append(ring, svg, name, frame);
     document.documentElement.append(host);
     host.getBoundingClientRect();
   }
-  const [ring, svg, name] = host.children;
+  const [ring, svg, name, frame] = host.children;
   const color = /^#[0-9a-f]{6}$/i.test(at.color || '') ? at.color : '#4f46e5';
   svg.firstChild.setAttribute('fill', color);
   name.style.background = color;
   ring.style.background = color;
+  // It shows once the cursor is there, and never slides along with it.
+  if (!at.press) frame.style.opacity = '0';
+  if (at.width) {
+    Object.assign(frame.style, { left: `${-at.width / 2 - 4}px`, top: `${-at.height / 2 - 4}px`, width: `${at.width + 8}px`, height: `${at.height + 8}px`, border: `2px solid ${color}`, boxShadow: `0 0 0 5px ${color}2e` });
+    if (at.press) frame.style.opacity = '1';
+  }
   name.textContent = at.label || '';
   name.style.display = at.label ? 'block' : 'none';
   const wide = name.offsetWidth + 24;
