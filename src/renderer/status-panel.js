@@ -331,7 +331,7 @@ async function spPush() {
   if (!yes) return;
   sp.pushing = true;
   paintStatusPanel();
-  const r = await window.husk.git.push(root, { branch: s.branch, head: s.head, confirm: true }).catch(() => null);
+  const r = await window.husk.git.push(root, { branch: s.branch, head: s.head, remote: s.remote, confirm: true }).catch(() => null);
   sp.pushing = false;
   if (r && r.ok) toast(`Pushed ${spCount(r.count, 'commit', 'commits')} to ${r.remote}`, 'success');
   else toast((r && r.error) || 'The push failed.', 'error');

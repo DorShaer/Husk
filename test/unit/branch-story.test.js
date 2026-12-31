@@ -43,15 +43,17 @@ test('a branch is told by its commits over the default one, its open files, and 
 
   // Asked about another branch, nothing leaves this computer.
   const head = () => git('rev-parse', 'HEAD').trim();
-  assert.equal((await push({ out, run }, work, 'main', head())).ok, false);
+  assert.equal((await push({ out, run }, work, { branch: 'main', head: head(), remote: 'origin' })).ok, false);
   // Nor does a commit made after the question.
-  assert.equal((await push({ out, run }, work, 'feat/x', git('rev-parse', 'HEAD~1').trim())).ok, false);
-  assert.deepEqual(await push({ out, run }, work, 'feat/x', head()), { ok: true, remote: 'origin', count: COMMITS + 2 });
+  assert.equal((await push({ out, run }, work, { branch: 'feat/x', head: git('rev-parse', 'HEAD~1').trim(), remote: 'origin' })).ok, false);
+  assert.equal((await push({ out, run }, work, { branch: 'feat/x', head: head(), remote: 'other' })).ok, false);
+  assert.deepEqual(await push({ out, run }, work, { branch: 'feat/x', head: head(), remote: 'origin' }), { ok: true, remote: 'origin', count: COMMITS + 2 });
+  assert.equal(git('rev-parse', '--abbrev-ref', 'feat/x@{upstream}').trim(), 'origin/feat/x');
   assert.equal((await readStory(out, work)).unpushed, 0);
 
   // A remote that moved on refuses, and is never forced.
   git('commit', '-q', '--amend', '-m', 'rewritten');
-  const refused = await push({ out, run }, work, 'feat/x', head());
+  const refused = await push({ out, run }, work, { branch: 'feat/x', head: head(), remote: 'origin' });
   assert.equal(refused.ok, false);
   assert.match(refused.error, /commits you do not have/);
 });
@@ -73,7 +75,7 @@ test('no commits, no remote, and a detached head are all told plainly', async ()
   commit('first');
   s = await readStory(out, work);
   assert.deepEqual([s.base, s.unpushed, s.last.subject], ['', 0, 'first']);
-  assert.match((await push({ out, run }, work, 'main', s.head)).error, /no remote/);
+  assert.match((await push({ out, run }, work, { branch: 'main', head: s.head, remote: s.remote })).error, /no remote/);
   git('checkout', '-q', '--detach');
   assert.equal((await readStory(out, work)).branch, '');
 });
@@ -91,7 +93,7 @@ test('a push only leaves a folder Husk may change, and only once confirmed', asy
   const handlers = {};
   let ok = false;
   register({ handle: (name, fn) => { handlers[name] = fn; } }, { out, run, gate: (root) => (ok ? { ok, root } : { ok, error: 'no' }) });
-  const ask = (more) => handlers['git:push'](null, { root: work, branch: 'main', head: git('rev-parse', 'HEAD').trim(), confirm: true, ...more });
+  const ask = (more) => handlers['git:push'](null, { root: work, branch: 'main', head: git('rev-parse', 'HEAD').trim(), remote: 'origin', confirm: true, ...more });
   assert.match((await ask()).error, /under Projects/);
   ok = true;
   assert.equal((await ask({ confirm: undefined })).error, 'Nothing was pushed.');
