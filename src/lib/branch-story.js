@@ -73,9 +73,10 @@ async function readStory(out, root) {
 
 // Sends the branch to the remote under its own name and follows it from then on.
 // Never forced: a remote that has moved on refuses, and that is what is said.
-async function push({ out, run }, root, branch) {
+// head is the commit the user was shown, so nothing newer goes out with their yes.
+async function push({ out, run }, root, branch, head) {
   const story = await readStory(out, root);
-  if (!story.branch || story.branch !== branch) return { ok: false, error: 'The branch changed since you were asked. Nothing was pushed.' };
+  if (!story.branch || story.branch !== branch || story.head !== head) return { ok: false, error: 'The branch changed since you were asked. Nothing was pushed.' };
   if (!story.remote) return { ok: false, error: 'This repository has no remote to push to.' };
   const r = await run(['-C', root, 'push', '--set-upstream', '--', story.remote, `refs/heads/${branch}:refs/heads/${branch}`], { timeout: 120000 });
   if (r.ok) return { ok: true, remote: story.remote, count: story.unpushed };
@@ -91,11 +92,11 @@ function register(ipcMain, { out, run, gate }) {
   ipcMain.handle('git:story', async (_e, { root } = {}) => {
     try { return at(root) ? await readStory(out, at(root)) : { ok: false }; } catch (_) { return { ok: false }; }
   });
-  ipcMain.handle('git:push', async (_e, { root, branch, confirm } = {}) => {
+  ipcMain.handle('git:push', async (_e, { root, branch, head, confirm } = {}) => {
     if (!at(root) || typeof branch !== 'string' || confirm !== true) return { ok: false, error: 'Nothing was pushed.' };
     const allowed = gate(at(root));
     if (!allowed.ok) return { ok: false, error: 'Add this folder under Projects to push from here.' };
-    try { return await push({ out, run }, allowed.root, branch); } catch (_) { return { ok: false, error: 'The push failed.' }; }
+    try { return await push({ out, run }, allowed.root, branch, head); } catch (_) { return { ok: false, error: 'The push failed.' }; }
   });
 }
 

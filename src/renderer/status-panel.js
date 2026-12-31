@@ -320,7 +320,8 @@ function spCopy(text, done) {
   navigator.clipboard.writeText(text).then(() => toast(done, 'success'), () => toast('Could not copy', 'error'));
 }
 async function spPush() {
-  const s = sp.story;
+  // What is asked about is what goes out, also when another chat comes up meanwhile.
+  const { story: s, root } = sp;
   if (sp.pushing || !s || !s.branch) return;
   const yes = await openConfirmDialog({
     title: `Push ${spCount(s.unpushed, 'commit', 'commits')} to ${s.remote}?`,
@@ -330,7 +331,7 @@ async function spPush() {
   if (!yes) return;
   sp.pushing = true;
   paintStatusPanel();
-  const r = await window.husk.git.push(sp.root, { branch: s.branch, confirm: true }).catch(() => null);
+  const r = await window.husk.git.push(root, { branch: s.branch, head: s.head, confirm: true }).catch(() => null);
   sp.pushing = false;
   if (r && r.ok) toast(`Pushed ${spCount(r.count, 'commit', 'commits')} to ${r.remote}`, 'success');
   else toast((r && r.error) || 'The push failed.', 'error');

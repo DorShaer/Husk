@@ -13652,7 +13652,7 @@ async function agentOpens(key, args) {
   const loose = web && isLoose(key);
   let chosen = browserPolicy.named(key, url, file ? path.basename(file) : '');
   if (loose || carries || browserPolicy.open(key, url, file ? path.basename(file) : '') === 'ask') {
-    const refused = await askOpen(key, url, file, loose ? LOOSE : carries ? 'This address carries what looks like a key or token.' : '');
+    const refused = await askOpen(key, url, file, [carries && 'This address carries what looks like a key or token.', loose && LOOSE].filter(Boolean).join(' '));
     if (refused) return { error: refused };
     if (loose) browserPolicy.tell(key);
     chosen = true;

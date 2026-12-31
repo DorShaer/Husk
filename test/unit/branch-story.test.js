@@ -42,13 +42,16 @@ test('a branch is told by its commits over the default one, its open files, and 
   assert.ok(s.unpushedSince > 0);
 
   // Asked about another branch, nothing leaves this computer.
-  assert.equal((await push({ out, run }, work, 'main')).ok, false);
-  assert.deepEqual(await push({ out, run }, work, 'feat/x'), { ok: true, remote: 'origin', count: COMMITS + 2 });
+  const head = () => git('rev-parse', 'HEAD').trim();
+  assert.equal((await push({ out, run }, work, 'main', head())).ok, false);
+  // Nor does a commit made after the question.
+  assert.equal((await push({ out, run }, work, 'feat/x', git('rev-parse', 'HEAD~1').trim())).ok, false);
+  assert.deepEqual(await push({ out, run }, work, 'feat/x', head()), { ok: true, remote: 'origin', count: COMMITS + 2 });
   assert.equal((await readStory(out, work)).unpushed, 0);
 
   // A remote that moved on refuses, and is never forced.
   git('commit', '-q', '--amend', '-m', 'rewritten');
-  const refused = await push({ out, run }, work, 'feat/x');
+  const refused = await push({ out, run }, work, 'feat/x', head());
   assert.equal(refused.ok, false);
   assert.match(refused.error, /commits you do not have/);
 });
@@ -70,7 +73,7 @@ test('no commits, no remote, and a detached head are all told plainly', async ()
   commit('first');
   s = await readStory(out, work);
   assert.deepEqual([s.base, s.unpushed, s.last.subject], ['', 0, 'first']);
-  assert.equal((await push({ out, run }, work, 'main')).ok, false);
+  assert.match((await push({ out, run }, work, 'main', s.head)).error, /no remote/);
   git('checkout', '-q', '--detach');
   assert.equal((await readStory(out, work)).branch, '');
 });
@@ -88,7 +91,7 @@ test('a push only leaves a folder Husk may change, and only once confirmed', asy
   const handlers = {};
   let ok = false;
   register({ handle: (name, fn) => { handlers[name] = fn; } }, { out, run, gate: (root) => (ok ? { ok, root } : { ok, error: 'no' }) });
-  const ask = (more) => handlers['git:push'](null, { root: work, branch: 'main', confirm: true, ...more });
+  const ask = (more) => handlers['git:push'](null, { root: work, branch: 'main', head: git('rev-parse', 'HEAD').trim(), confirm: true, ...more });
   assert.match((await ask()).error, /under Projects/);
   ok = true;
   assert.equal((await ask({ confirm: undefined })).error, 'Nothing was pushed.');
