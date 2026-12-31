@@ -11251,7 +11251,8 @@ async function runPrompt(mdPath) {
     if (bodyEl) bodyEl.value = '';
     clearInvalid();
     modal.hidden = false;
-    setTimeout(() => { try { nameEl && nameEl.focus(); } catch (_) {} }, 30);
+    // At once: later it would take the keyboard back from the field someone is in by then.
+    if (nameEl) nameEl.focus();
   }
   function closeNewPrompt() { if (modal) modal.hidden = true; }
   async function submitNewPrompt() {
