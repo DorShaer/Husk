@@ -24,7 +24,7 @@ window.HuskChatJobs = (() => {
     root.hidden = true;
     const head = el('button', 'chat-jobs-head');
     head.type = 'button';
-    const beat = window.HuskWorkingBars('chat-jobs-beat');
+    const beat = el('span', 'chat-jobs-beat');
     const words = el('span', 'chat-jobs-words');
     const time = el('span', 'chat-jobs-time');
     head.append(beat, words, time, icon('down', 'chat-jobs-chev'));
@@ -57,6 +57,7 @@ window.HuskChatJobs = (() => {
       root.classList.toggle('is-still', !live.length);
       head.setAttribute('aria-expanded', String(open));
       head.title = open ? 'Hide the list' : 'See what is running';
+      if (live.length) window.HuskMarks.put(beat, E.jobsMark(live));
       const label = live.length ? `${E.jobsLabel(live)} running` : 'Nothing running now';
       if (words.textContent !== label) words.textContent = told.textContent = label;
       list.hidden = !open;

@@ -206,6 +206,7 @@ function normalizeClaudeEvent(ev) {
           commands: Array.isArray(ev.slash_commands) ? ev.slash_commands.map((n) => ({ name: str(n), description: '' })) : undefined,
         }];
       }
+      if (ev.subtype === 'status') return [{ type: 'compacting', on: ev.status === 'compacting' }];
       if (ev.subtype === 'informational' && ev.content) return [{ type: 'status', text: str(ev.content) }];
       return normalizeClaudeJob(ev);
     }
@@ -431,6 +432,8 @@ const isShown = (j) => j.background || j.kind === 'agent';
 function shownJobs(state) { return ((state && state.jobs) || []).filter(isShown); }
 function runningJobs(state) { return shownJobs(state).filter((j) => j.status === 'running'); }
 
+// The mark for work that runs beside a reply: agents have their own.
+const jobsMark = (jobs) => (jobs.length && jobs.every((j) => j.kind === 'agent') ? 'agent' : 'run');
 // "2 agents and 1 command"
 function jobsLabel(jobs) {
   const parts = Object.keys(JOB_NAMES).map((kind) => [jobs.filter((j) => j.kind === kind).length, JOB_NAMES[kind]]).filter(([n]) => n).map(([n, [one, many]]) => `${n} ${n === 1 ? one : many}`);
@@ -537,7 +540,11 @@ function reduceThread(state, event) {
         effort: event.effort || s.effort || null,
       });
     case 'turn_start':
-      return Object.assign({}, closeOpen(s), { turnOpen: true });
+      return Object.assign({}, closeOpen(s), { turnOpen: true, compacting: false });
+    case 'compacting':
+      return !!s.compacting === !!event.on ? s : Object.assign({}, s, { compacting: !!event.on });
+    case 'compaction':
+      return Object.assign({}, s, { compacting: event.phase === 'started' });
     case 'text':
       return appendStream(s, 'text', str(event.text), event.at);
     case 'thought':
@@ -638,7 +645,7 @@ function reduceThread(state, event) {
       const settled = withItems(closed, closed.items.map((it) => (it.kind === 'tool' && it.status === 'running' && !waiting.has(it.id) ? Object.assign({}, it, { status: 'stopped' }) : it)));
       // What the reply itself was waiting for is over with it.
       const jobs = (s.jobs || []).filter((j) => j.background || (j.kind === 'agent' && j.status !== 'running'));
-      return appendItem(settled, meta, { turnOpen: false, pending, jobs });
+      return appendItem(settled, meta, { turnOpen: false, compacting: false, pending, jobs });
     }
     // Edit and resend: the thread is cut from the edited prompt onward so the
     // new prompt takes its place. The agent's own memory of the old exchange
@@ -654,7 +661,7 @@ function reduceThread(state, event) {
         return it;
       });
       const closed = closeOpen(touched ? withItems(s, items) : s);
-      return Object.assign({}, closed, { turnOpen: false, pending: [] });
+      return Object.assign({}, closed, { turnOpen: false, compacting: false, pending: [] });
     }
     case 'truncate': {
       const idx = s.items.findIndex((it) => it.key === event.key);
@@ -682,7 +689,7 @@ function reduceThread(state, event) {
     case 'jobs':
       return reduceJobs(s, event);
     case 'error':
-      return appendItem(closeOpen(s), { kind: 'meta', isError: true, text: str(event.text) }, { turnOpen: false });
+      return appendItem(closeOpen(s), { kind: 'meta', isError: true, text: str(event.text) }, { turnOpen: false, compacting: false });
     case 'status':
       return appendItem(closeOpen(s), { kind: 'meta', isError: false, text: str(event.text) });
     default:
@@ -706,17 +713,52 @@ function isBrowserTool(call) {
   return !!named && named[1].split(',').every((n) => /^mcp__husk_browser__/.test(n.trim()));
 }
 
-const ACTIVITY = { edit: 'Editing', read: 'Reading', execute: 'Running', search: 'Searching', fetch: 'Fetching', think: 'Delegating', delete: 'Deleting', move: 'Moving' };
+const { commandKind } = typeof module !== 'undefined' && module.exports ? require('./command-kind') : window.HuskCommandKind;
 
-// What an open turn is doing, in one word every surface shares.
-function threadActivity(state) {
-  const items = state && Array.isArray(state.items) ? state.items : [];
-  const i = findLastIndex(items, (it) => it && it.kind === 'tool' && it.status === 'running');
-  if (i !== -1 && isBrowserTool(items[i])) return 'Using the browser';
-  if (i !== -1) return ACTIVITY[items[i].toolKind] || 'Using tools';
-  const last = items[items.length - 1];
-  return last && last.kind === 'text' && last.open ? 'Writing' : 'Thinking';
+// Each kind of call: the word for it, and the mark that moves beside it.
+const ACTIVITY = {
+  edit: { word: 'Editing', mark: 'edit' }, read: { word: 'Reading', mark: 'read' }, execute: { word: 'Running', mark: 'run' }, search: { word: 'Searching', mark: 'search' },
+  fetch: { word: 'Fetching', mark: 'web' }, think: { word: 'Delegating', mark: 'agent' }, delete: { word: 'Deleting', mark: 'del' }, move: { word: 'Moving', mark: 'move' },
+};
+// Claude's own tools whose kind alone says too little.
+const PLANNING = { word: 'Planning', mark: 'plan' };
+const BY_NAME = {
+  write: { word: 'Saving a file', mark: 'save' }, websearch: { word: 'Searching the web', mark: 'websearch' }, skill: { word: 'Using a skill', mark: 'skill' },
+  todowrite: PLANNING, taskcreate: PLANNING, taskupdate: PLANNING, tasklist: PLANNING, enterplanmode: PLANNING, exitplanmode: PLANNING,
+};
+// A command that only looks for something. One that goes on to do more is a command
+// like any other, also when what it does stands inside quotes.
+const SEARCH_COMMAND = /^(?:rtk )?(?:grep|egrep|rg|ag|find|fd|git grep) /;
+const DOES_MORE = /[;&>`\n]|\$\(|\s-(?:exec|execdir|ok|okdir|delete|fprint\w*|x|X)\b|\bxargs\b|\btee\b/;
+const COMMANDS = { test: { word: 'Running tests', mark: 'test' }, install: { word: 'Installing packages', mark: 'install' }, git: { word: 'Using git', mark: 'git' } };
+function commandOf(call) {
+  const input = call && call.input;
+  return str(input && typeof input === 'object' ? (Array.isArray(input.command) ? input.command[input.command.length - 1] : input.command) : input).trim();
 }
+function isSearchCommand(call) {
+  const command = commandOf(call).replace(/^cd [^\s;&|]+ && /, '').replace(/ 2>(?:\/dev\/null|&1)/g, '');
+  return SEARCH_COMMAND.test(command) && !DOES_MORE.test(command);
+}
+function callDoing(call) {
+  if (isBrowserTool(call)) return { word: 'Using the browser', mark: 'page' };
+  const kind = str(call && call.toolKind);
+  const named = BY_NAME[str(call && call.title).toLowerCase()];
+  if (named && Object.hasOwn(BY_NAME, str(call.title).toLowerCase())) return named;
+  if ((kind === 'read' && /^(?:grep|glob)$/i.test(str(call.title))) || (kind === 'execute' && isSearchCommand(call))) return ACTIVITY.search;
+  if (kind === 'execute') return COMMANDS[commandKind(commandOf(call))] || ACTIVITY.execute;
+  return (Object.hasOwn(ACTIVITY, kind) && ACTIVITY[kind]) || { word: 'Using tools', mark: 'tool' };
+}
+
+// What an open turn is doing, in one word and one mark every surface shares.
+function doing(state) {
+  const items = state && Array.isArray(state.items) ? state.items : [];
+  if (state && state.compacting) return { word: 'Compacting', mark: 'pack' };
+  const i = findLastIndex(items, (it) => it && it.kind === 'tool' && it.status === 'running');
+  if (i !== -1) return callDoing(items[i]);
+  const last = items[items.length - 1];
+  return last && last.kind === 'text' && last.open ? { word: 'Writing', mark: 'write' } : { word: 'Thinking', mark: 'think' };
+}
+const threadActivity = (state) => doing(state).word;
 
 function findLastIndex(arr, pred) {
   for (let i = arr.length - 1; i >= 0; i--) if (pred(arr[i])) return i;
@@ -733,7 +775,7 @@ function findLastIndex(arr, pred) {
 })({
   normalizeAcpUpdate, normalizeAcpPermission, normalizeAcpSession,
   normalizeClaudeEvent, parseRateLimitInfo, toolDetail, kindForTool,
-  emptyThread, reduceThread, modelValue, threadActivity, isBrowserTool,
-  shownJobs, runningJobs, jobsLabel, jobTime, jobFault,
+  emptyThread, reduceThread, modelValue, threadActivity, doing, callDoing, isBrowserTool,
+  shownJobs, runningJobs, jobsLabel, jobsMark, jobTime, jobFault,
 });
 })();

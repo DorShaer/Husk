@@ -5944,6 +5944,8 @@ function mcpSummary() {
   } catch (_) { return { count: 0, enabled: 0, supported: false }; }
 }
 
+const safeNames = (dir, end) => { try { return fs.readdirSync(dir).filter((n) => n.endsWith(end) && !n.startsWith('.')).map((n) => n.slice(0, -end.length)).sort(); } catch (_) { return []; } };
+
 ipcMain.handle('stats:get', async () => {
   // The focused tab's own agent, so a codex tab beside a claude tab reads as
   // codex. The configured default stands in until a tab has started one.
@@ -5962,15 +5964,15 @@ ipcMain.handle('stats:get', async () => {
   // runs <COPILOT_HOME>/hooks/*.json. Count and expose whichever the active
   // agent uses; agents with no hook system report hooksApplicable false.
   let hooksDir = null;
-  let hooks = 0;
+  let hookNames = [];
   let hooksApplicable = false;
   if (agentIsClaude) {
     hooksDir = path.join(CLAUDE_DIR, 'hooks');
-    hooks = safeCount(hooksDir, (e) => e.isFile() && e.name.endsWith('.hook.ts'));
+    hookNames = safeNames(hooksDir, '.hook.ts');
     hooksApplicable = true;
   } else if (agentCmd === 'copilot') {
     hooksDir = path.join(COPILOT_DIR, 'hooks');
-    hooks = safeCount(hooksDir, (e) => e.isFile() && e.name.endsWith('.json'));
+    hookNames = safeNames(hooksDir, '.json');
     hooksApplicable = true;
   }
   // Caches written by the user's own statusline script.
@@ -5984,7 +5986,7 @@ ipcMain.handle('stats:get', async () => {
   const cwd = activePtyCwd || (activeProject && activeProject.path) || HOME;
   const [agentVersion, git] = await Promise.all([agentVersionAsync(agentCmd), gitSummary(cwd)]);
   return {
-    skills, workflows, hooks, hooksApplicable,
+    skills, workflows, hooks: hookNames.length, hookNames, hooksApplicable,
     agent: agentCmd, agentIsClaude, agentVersion,
     huskVer: PKG.version,
     workspace: {
@@ -12946,6 +12948,8 @@ function scWatchReason(name) {
   return 'refs';
 }
 
+require('./lib/branch-story').register(ipcMain, { out: gitOutA, run: gitRun, gate: gitMutateGate });
+
 ipcMain.handle('git:watch', async (_e, { root } = {}) => {
   const gate = gitMutateGate(root);
   if (!gate.ok) return gate;
@@ -13435,13 +13439,14 @@ const previewViews = require('./lib/preview-view').createPreviewViews({
   emit: (key, event) => previewEmit(key, { ...event, web: false }),
   paused: (key) => previewHeld.has(key),
   typed: (key) => typedHere(key),
-  color: cursorColor,
+  color: cursorColor, name: cursorName,
 });
 // The agent's cursor in the app's accent, deep enough to carry white text on any page.
 function cursorColor() {
   const accent = themes.ACCENTS.find((a) => a.id === config.accent);
   try { return themes.deriveAccent(accent ? accent.swatch[0] : config.accentCustom, 'light')['--accent']; } catch (_) { return ''; }
 }
+function cursorName(key) { const { command } = chatRuntime.info(key) || {}; return command ? require('./lib/session-view').agentLabel(command.split(/\s+/)[0]) : ''; }
 const previewRunner = require('./lib/preview-runner').createRunner({ spawn, env: () => buildAgentEnv(''), emit: (key, event) => { if (event.type === 'url') browserPolicy.own(key, event.url); previewEmit(key, event); } });
 const previewSites = new Map(); // key -> { root, file, url, close }
 function closePreview(key) {
@@ -13547,12 +13552,13 @@ function dockerEnv() {
 const dockerBrowser = createDockerBrowser({ env: dockerEnv, owner: browserOwner, keep: (name, text) => writePrivate(fs, BROWSER_DIR, name, text) });
 const { createWebPages, HELD: WebPagesHeld } = require('./lib/web-pages');
 const webPages = createWebPages({
-  box: dockerBrowser, emit: (key, event) => previewEmit(key, { ...event, web: true }), stub: webStub, color: cursorColor,
+  box: dockerBrowser, emit: (key, event) => previewEmit(key, { ...event, web: true }), stub: webStub, color: cursorColor, name: cursorName,
   idleMs: Number(webStub && process.env.HUSK_WEB_IDLE_MS) || undefined, beatMs: Number(webStub && process.env.HUSK_WEB_BEAT_MS) || undefined,
   // Always the user's to answer, also in a chat that is allowed everything.
-  confirm: async (key, { label, action, key: pressed, url }) => (await chatRuntime.ask({
-    tabId: key, always: true, title: action === 'press' ? `Press ${pressed}` : action === 'choose' ? 'Choose from a menu' : 'Click a button', site: { what: 'do', name: hostOf(url), url, says: label },
-    options: [{ optionId: 'once', name: action === 'press' ? 'Press it' : action === 'choose' ? 'Choose it' : 'Click it', kind: 'allow_once' }, { optionId: 'no', name: 'Not now', kind: 'reject_once' }],
+  free: (key, url) => browserPolicy.free(key, url),
+  confirm: async (key, { label, action, key: pressed, secret, url }) => (await chatRuntime.ask({
+    tabId: key, always: true, title: secret ? `Type a ${secret}` : action === 'press' ? `Press ${pressed}` : action === 'choose' ? 'Choose from a menu' : 'Click a button', site: { what: 'do', name: hostOf(url), url, says: label },
+    options: [{ optionId: 'once', name: secret ? 'Type it' : action === 'press' ? 'Press it' : action === 'choose' ? 'Choose it' : 'Click it', kind: 'allow_once' }, { optionId: 'no', name: 'Not now', kind: 'reject_once' }],
   })) === 'once',
 });
 // A random name of this install's own, so its containers can be told from another's.
@@ -13642,11 +13648,11 @@ async function agentOpens(key, args) {
   }
   if (!url) { previewEmit(key, { type: 'blank' }); return { text: 'The browser panel is open on its start page. Nothing is loaded in it yet.' }; }
   const web = !previewUrl(url);
-  if (web && holdsSecret(url)) return { error: 'That address carries what looks like a key or token, so it was not opened.' };
+  const carries = web && holdsSecret(url) && !browserPolicy.free(key, url);
   const loose = web && isLoose(key);
   let chosen = browserPolicy.named(key, url, file ? path.basename(file) : '');
-  if (loose || browserPolicy.open(key, url, file ? path.basename(file) : '') === 'ask') {
-    const refused = await askOpen(key, url, file, loose ? LOOSE : '');
+  if (loose || carries || browserPolicy.open(key, url, file ? path.basename(file) : '') === 'ask') {
+    const refused = await askOpen(key, url, file, [carries && 'This address carries what looks like a key or token.', loose && LOOSE].filter(Boolean).join(' '));
     if (refused) return { error: refused };
     if (loose) browserPolicy.tell(key);
     chosen = true;
@@ -13796,8 +13802,9 @@ ipcMain.handle('preview:survey', async (_e, key) => { const page = pageOf(key); 
 ipcMain.handle('preview:shot', (_e, key) => { const page = pageOf(key); return page ? page.shot(key) : ''; });
 ipcMain.handle('preview:copy', (_e, key) => (pageOf(key) === webPages ? webPages.copy(key).catch(() => '') : ''));
 ipcMain.handle('preview:stop', async (_e, key) => { closePreview(key); return { ok: true }; });
-ipcMain.on('preview:hold', (_e, { key, on } = {}) => {
-  if (pageOf(key) === webPages) webPages.hold(key, on);
+ipcMain.on('preview:hold', (_e, { key, on, touched } = {}) => {
+  if (pageOf(key) === webPages) webPages.hold(key, on, touched);
+  else if (on && touched) typedHere(key);
   else { if (on) previewHeld.set(key, 'user'); else previewHeld.delete(key); previewEmit(key, { type: 'held', on: !!on }); }
 });
 ipcMain.on('preview:drop', (_e, key) => { browserHost.drop(key); closePreview(key); previewViews.drop(key); appWatch.drop(key); wishes.delete(key); browserPolicy.drop(key); });

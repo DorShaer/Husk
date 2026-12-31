@@ -30,12 +30,12 @@ CLI agents are powerful and free. But they live in a black-on-black terminal tha
 
 <div align="center">
 
-<img src="docs/images/husk-chat.png" alt="A Husk chat beside its Changes, Pull request, and Checks canvas" width="900" />
-<br /><sub><i>Keep the conversation, changed files, pull request, and check status together in Husk's Chat page.</i></sub>
+<img src="docs/images/husk-chat.png" alt="A Husk chat with its named steps, the Sessions list, and the side panel with usage, branch, and toolkit" width="900" />
+<br /><sub><i>Follow each step an agent takes, with your limits, your branch, and the tools it can use beside the conversation.</i></sub>
 
 <br /><br />
 
-<img src="docs/images/husk-browser.png" alt="A chat beside the browser panel showing the page the agent built" width="900" />
+<img src="docs/images/husk-browser.png" alt="The agent using a page in the browser panel, with its named cursor and a bar that says what it does" width="900" />
 <br /><sub><i>See the app an agent is building, or a website, beside the chat. Point at anything on the page and say what should change.</i></sub>
 
 <br /><br />
@@ -220,7 +220,7 @@ a cleanup path such as `~/.local/share/husk`, the uninstaller skips that path.
 
 ### Pages
 
-- **Chat**: the conversation as a native thread, with a Sessions column beside it (or the CLI's own terminal when Preferences says so, or the CLI has no chat protocol). Open the Changes canvas to inspect the working-tree diff, the branch's pull request, and its checks beside the conversation. Drag-drop files and images; the status panel folds out on the right. Drag the edges of the navigation sidebar, Sessions column, and status panel to resize them; widths are remembered, and double-click resets them. Split the view to run two chats side by side (`Ctrl+\`). Chat actions copies the chat ID or resume command. Move discussion can also continue in a specific destination chat ID. The New menu lists installed CLIs; the composer's CLI and folder chips switch the conversation context, with an option to carry its history into the new session. The model picker follows the selected CLI, and switching CLIs asks you to pick a model for the new chat. When context runs low, Husk offers compaction where supported or a fresh conversation with the same CLI.
+- **Chat**: the conversation as a native thread, with a Sessions column beside it (or the CLI's own terminal when Preferences says so, or the CLI has no chat protocol). Open the Changes canvas to inspect the working-tree diff, the branch's pull request, and its checks beside the conversation. Drag-drop files and images; the status panel folds out on the right with your plan limits, the branch and its commits, what needs attention, and the skills, MCP servers, hooks, and agents in reach. Drag the edges of the navigation sidebar, Sessions column, and status panel to resize them; widths are remembered, and double-click resets them. Split the view to run two chats side by side (`Ctrl+\`). Chat actions copies the chat ID or resume command. Move discussion can also continue in a specific destination chat ID. The New menu lists installed CLIs; the composer's CLI and folder chips switch the conversation context, with an option to carry its history into the new session. The model picker follows the selected CLI, and switching CLIs asks you to pick a model for the new chat. When context runs low, Husk offers compaction where supported or a fresh conversation with the same CLI.
 - **Browser**: a panel beside the chat that you and the agent share. Apps on this computer open directly; websites open in a Docker container without your files or your network. Point at an element, box an area or draw, and send it with a note. Preferences > Browser decides whether agents may open pages. See [the browser guide](docs/browser.md).
 - **Terminal**: a real shell in your project, in tabs, pinned in the rail above the tool selector.
 - **Brain**: what Husk remembers. Save notes, teach it from text files, or let it capture a short record after a chat; the memories that fit are recalled into your next message. Mark a note as a rule to send it with unrelated chat prompts too. Rules default to global scope, can be limited to a workspace, and are included when a terminal session starts. The Rules tab shows disabled rules and rules held back by the prompt budget. Every memory can be pinned, edited, or removed, and the Synapses view shows how they connect.

@@ -593,6 +593,57 @@ test('the agent picks from a menu by its words, and typing on the page pauses it
   } finally { a.end(); }
 });
 
+test('the panel shows who has the page: the agent, the user after a click on it, and nobody once it is done', async () => {
+  const a = await agent();
+  const control = canvas.locator('.pv-control');
+  const press = () => app.evaluate(({ BrowserWindow }) => {
+    const { webContents } = BrowserWindow.getAllWindows()[0].contentView.children.find((v) => v.webContents && v.getVisible());
+    for (const type of ['mouseDown', 'mouseUp']) webContents.sendInputEvent({ type, x: 30, y: 200, button: 'left', clickCount: 1 });
+  });
+  try {
+    await say(`see ${base}/`);
+    await expect.poll(shown).toEqual([`${base}/`]);
+    await inPage('document.body.insertAdjacentHTML("beforeend", "<button>Next</button>"); 1');
+    // Their own click on a page nobody else uses changes nothing.
+    await press();
+    await expect(control).toBeHidden();
+    await say('RUN_TOOL');
+    await expect(pane.locator('.chat-tool-stop')).toBeVisible();
+    const seen = await a.use('look', {});
+    await expect(control).toHaveAttribute('data-state', 'on');
+    const clicked = a.use('act', { action: 'click', target: numberOf(seen.text, 'Next') });
+    await expect(control).toContainText('Claude needs your yes');
+    await pane.getByRole('button', { name: 'Let it click and type' }).click();
+    expect((await clicked).error).toBe(false);
+    await expect(control).toContainText('Claude is using this page');
+    await expect(control).toContainText('Clicking “Next”');
+    await expect(win.locator('#btn-preview')).toHaveClass(/is-busy/);
+    // The light runs around the page, never over it.
+    const [ring, place] = await win.evaluate(() => ['.pv-ring', '.pv-place'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }));
+    expect(ring).toEqual([place[0] - 3, place[1] - 3, place[2] + 3, place[3] + 3]);
+    expect(await inPage('document.getElementById("husk-agent-pointer").children.length')).toBe(4);
+
+    await press();
+    await expect(control).toHaveAttribute('data-state', 'held');
+    expect((await a.use('act', { action: 'press', key: 'Tab' })).text).toContain('paused you');
+    await control.getByRole('button', { name: /^Give it back/ }).click();
+    expect((await a.use('act', { action: 'press', key: 'Tab' })).error).toBe(false);
+    await expect(control).toHaveAttribute('data-state', 'on');
+    // Busy with a command, it has left the page, and a click there stops nothing.
+    await expect(control).toContainText('Claude left the page for now');
+    await press();
+    await win.waitForTimeout(300);
+    await expect(control).toHaveAttribute('data-state', 'away');
+    await pane.locator('.chat-tool-stop').click();
+    await expect(control).toContainText('Claude is done here');
+    await control.getByRole('button', { name: 'See the steps' }).click();
+    await expect(win.locator('.cs-menu-log').first()).toBeVisible();
+    await win.keyboard.press('Escape');
+    await win.mouse.move(5, 5);
+    await expect(control).toBeHidden({ timeout: 15000 });
+  } finally { a.end(); }
+});
+
 test('in a small window a question in the chat is never behind the page', async () => {
   await setWindowContentSize(app, 760, 700);
   const a = await agent();

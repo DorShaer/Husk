@@ -314,6 +314,24 @@ test('a sent picture is still a picture after the window reloads', async () => {
   await expect(pane.locator('.chat-bubble-image-tile')).toHaveCount(0);
 });
 
+test('a step that is over at once still shows what it was, and history shows no movement', async () => {
+  const seen = await win.evaluate(async () => {
+    const c = TABS.get(activeTabId).chat;
+    const say = (...events) => { events.forEach((e) => c.apply(e)); c.flush(); };
+    const read = (id, status) => ({ type: 'tool', id, title: 'Read', kind: 'read', status, input: { file_path: `/tmp/${id}.js` }, at: Date.now() });
+    const glyph = (n) => { const g = document.querySelectorAll('.chat-pane.show .chat-tool-glyph')[n]; return g.dataset.mark || (g.querySelector('.chat-tool-dot') ? 'dot' : 'empty'); };
+    say({ type: 'user', text: 'go' }, { type: 'turn_start' }, read('old', 'running'), read('old', 'done'));
+    const out = [glyph(0)];
+    say(read('quick', 'running'));
+    say(read('quick', 'done'));
+    out.push(glyph(1));
+    await new Promise((r) => setTimeout(r, 900));
+    out.push(glyph(1));
+    return out;
+  });
+  expect(seen).toEqual(['dot', 'read', 'dot']);
+});
+
 test('commands in a row read as named steps, fold when the reply moves on, and open from the time bar', async () => {
   const say = (...events) => win.evaluate((list) => { const c = TABS.get(activeTabId).chat; list.forEach((e) => c.apply(e)); c.flush(); }, events);
   const at = Date.now() - 60000;
@@ -324,6 +342,9 @@ test('commands in a row read as named steps, fold when the reply moves on, and o
   await say(start(6));
   const run = pane.locator('.chat-run');
   await expect(run.locator('.chat-run-what')).toHaveText('Working, step 6');
+  // The run as a whole and the command in it are told apart.
+  await expect(run.locator('.chat-run-mark [data-act="work"]')).toHaveCount(1);
+  await expect(run.locator('.chat-tool-glyph .working-bars')).toHaveCount(1);
   await expect(run.locator('.chat-tool:visible .chat-tool-title')).toHaveText(['Look at part 3', 'Look at part 4', 'Look at part 5', 'Look at part 6']);
   await expect(run.locator('.chat-tool-now:visible')).toHaveText('echo 6; ls "a;b"');
   await expect(run.locator('.chat-tool-stop')).toHaveCount(1);

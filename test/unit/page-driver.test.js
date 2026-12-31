@@ -22,7 +22,7 @@ const act = async (at, args, opts = {}) => {
   const asked = [];
   const p = page(at);
   const driver = createDriver(p, { local: false, confirm: async (what) => { asked.push(what.label); return !!opts.yes; } });
-  const error = await driver.act({ target: 1, ...args }, { careful: true }).then(() => '', (err) => err.message);
+  const error = await driver.act({ target: 1, ...args }, { careful: true, free: !!opts.free }).then(() => '', (err) => err.message);
   return { error, asked, did: p.did };
 };
 
@@ -65,7 +65,17 @@ test('a menu is chosen from, not clicked, and only fields take text', async () =
   assert.deepEqual((await act({ ...menu, lang: 'fr' }, { action: 'type', text: 'France' })).asked, ['France (Country)']);
   assert.match((await act({ ...menu, offers: [`Keep it ${'x'.repeat(300)} and pay`] }, { action: 'type', text: 'Keep' })).error, /too long to show/);
   assert.match((await act({ label: 'Pay' }, { action: 'type', text: 'x' })).error, /does not take text/);
-  assert.match((await act({ label: 'PIN', field: true, secret: true }, { action: 'type', text: 'x' })).error, /for the user to type/);
+  const token = `ghp_${'a'.repeat(36)}`;
+  for (const [at, text] of [[{ label: 'PIN', secret: true }, 'x'], [{ label: 'Token' }, token]]) {
+    const no = await act({ ...at, field: true }, { action: 'type', text });
+    assert.deepEqual([no.asked, no.did], [[at.label], []]);
+    assert.match(no.error, /said no to typing/);
+    assert.ok((await act({ ...at, field: true }, { action: 'type', text }, { yes: true })).did.includes(`insert ${text}`));
+    // On a site the user agreed to, nothing is asked.
+    const free = await act({ ...at, field: true }, { action: 'type', text }, { free: true });
+    assert.deepEqual([free.asked, free.error], [[], '']);
+  }
+  assert.deepEqual((await act({ label: 'Pay now' }, { action: 'click' }, { free: true })).asked, []);
   assert.ok(holdsSecret(`x ghp_${'a'.repeat(36)}`));
 });
 
